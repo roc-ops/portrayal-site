@@ -3,6 +3,8 @@
 // the kit does that, with the library's own lint. Pure, so tests/add/ holds it
 // under Node.
 
+import {plural, noun} from './words.js';
+
 // The opening words of the block a visitor pastes back to their assistant.
 export const COPY_LEAD = 'Fix these and send each file again as its own block, headed by the box it goes in.';
 
@@ -12,9 +14,9 @@ const boxRank = b => (b == null ? BOX_ORDER.length + 1 : BOX_ORDER.includes(b) ?
 const sevRank = s => (s === 'error' ? 0 : 1);
 const lineOf = x => (Number.isFinite(x.line) ? x.line : 0);
 
-// [{box, path, problems}] in box order (device, layout, component); in a box,
-// files with errors before files with only warnings, then by path; in each,
-// errors before warnings, each by line.
+// [{box, path, problems}]: files with errors before files with only warnings,
+// whatever their box; then in box order (device, layout, component, skin, no
+// file), then by path. In each, errors before warnings, each by line.
 export function groupProblems(problems) {
   const groups = new Map();
   for (const x of problems ?? []) {
@@ -24,7 +26,7 @@ export function groupProblems(problems) {
   }
   const clean = g => (g.problems.some(x => x.severity === 'error') ? 0 : 1);
   const out = [...groups.values()].sort((a, b) =>
-    boxRank(a.box) - boxRank(b.box) || clean(a) - clean(b)
+    clean(a) - clean(b) || boxRank(a.box) - boxRank(b.box)
     || String(a.path ?? '').localeCompare(String(b.path ?? '')));
   for (const g of out) {
     g.problems.sort((a, b) => sevRank(a.severity) - sevRank(b.severity) || lineOf(a) - lineOf(b));
@@ -75,8 +77,8 @@ function becameText(x) {
   const more = (x.expandedAll ?? []).map(e => e.line).filter(n => Number.isFinite(n) && n !== x.expanded.line);
   if ((x.count ?? 1) < 2 || !more.length) return ` In the device.yaml it became: line ${x.expanded.line}.`;
   const n = Math.max(x.count - 1, more.length);
-  return ` In the device.yaml it became: line ${x.expanded.line}, and ${n} more place${n === 1 ? '' : 's'} like it`
-    + ` (line${more.length === 1 ? '' : 's'} ${lineRuns(more)}).`;
+  return ` In the device.yaml it became: line ${x.expanded.line}, and ${plural(n, 'more place')} like it`
+    + ` (${noun(more.length, 'line')} ${lineRuns(more)}).`;
 }
 
 const topKey = (text, key) => {
@@ -84,6 +86,12 @@ const topKey = (text, key) => {
   return m ? m[1].replace(/^(['"])(.*)\1$/, '$2').trim() : '';
 };
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+
+// Where each box's file lives in the library: a device or layout under
+// devices/, a component contract or skin under components/. The zip (#1954)
+// lays files out by it, and a reply's device file is the one in devices/.
+export const BOX_FOLDER = {device: 'devices', layout: 'devices', component: 'components', skin: 'components'};
+export const isDeviceBox = box => BOX_FOLDER[box] === 'devices';
 
 // A layout.yaml (Portrayal #1950) says so with its top-level `layout-format`
 // key; anything else in the device box is a device.yaml.
@@ -104,29 +112,44 @@ export function expandedMarks(problems) {
   return marks;
 }
 
-// Where the library would keep a pasted device: <vendor>/<name>/device.yaml,
-// or <vendor>/<name>/layout.yaml for a layout.
-// The vendor is the one vendors.json names for the device's manufacturer (by
-// its display name, an aka, or its key), else the manufacturer as a slug, so a
-// new vendor still gets a path. 'device.yaml' (or 'layout.yaml') when the text does not say.
+// The vendors.json entry, [key, entry], for a manufacturer as written: by its
+// key, its display name or an aka. null when vendors.json has none.
+export function vendorOf(maker, vendorsIndex) {
+  const want = String(maker ?? '').toLowerCase();
+  if (!want) return null;
+  return Object.entries(vendorsIndex?.vendors ?? {}).find(([key, v]) =>
+    [key, v.display, ...(v.aka ?? [])].some(n => String(n ?? '').toLowerCase() === want)) ?? null;
+}
+
 // {vendor, model} for the device-request form (#1954): the vendor by the name
 // vendors.json displays for the manufacturer, else the manufacturer as
 // written; the model as written, else the device's name.
 export function deviceNames(text, vendorsIndex) {
   const maker = topKey(text, 'manufacturer');
-  const want = maker.toLowerCase();
-  const hit = maker && Object.entries(vendorsIndex?.vendors ?? {}).find(([key, v]) =>
-    [key, v.display, ...(v.aka ?? [])].some(n => String(n ?? '').toLowerCase() === want));
+  const hit = vendorOf(maker, vendorsIndex);
   return {vendor: hit ? (hit[1].display ?? hit[0]) : maker, model: topKey(text, 'model') || topKey(text, 'name')};
 }
 
+// Where the library would keep a pasted device: <vendor>/<name>/device.yaml,
+// or <vendor>/<name>/layout.yaml for a layout. The vendor is the vendors.json
+// key for the device's manufacturer, else the manufacturer as a slug, so a new
+// vendor still gets a path. 'device.yaml' (or 'layout.yaml') when the text
+// does not say.
 export function devicePath(text, vendorsIndex) {
   const name = topKey(text, 'name');
   const maker = topKey(text, 'manufacturer');
   const file = boxOf(text) === 'layout' ? 'layout.yaml' : 'device.yaml';
   if (!name || !maker || !vendorsIndex) return file;
-  const want = maker.toLowerCase();
-  const hit = Object.entries(vendorsIndex.vendors ?? {}).find(([key, v]) =>
-    [key, v.display, ...(v.aka ?? [])].some(n => String(n ?? '').toLowerCase() === want));
+  const hit = vendorOf(maker, vendorsIndex);
   return `${hit ? hit[0] : slug(maker)}/${name}/${file}`;
+}
+
+// Where the device box's file is filed (#1952). A reply's heading names the
+// path prompt 2 gave the assistant: `heading` is {path, from}, that path and
+// the one the device's own keys gave when the reply came. The heading's path
+// holds while the text is still that device (edits included); another device
+// is filed by its own keys.
+export function filedPath(text, vendorsIndex, heading) {
+  const own = devicePath(text, vendorsIndex);
+  return heading && heading.from === own ? heading.path : own;
 }

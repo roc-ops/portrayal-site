@@ -10,18 +10,23 @@ export const GROUP_LABEL = {
   'unsure': 'Unsure',
 };
 
-const list = xs => (xs.length < 3 ? xs.join(' and ') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
-const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+import {list, plural} from './words.js';
 
 // {stop, flags}: stop is '' or one sentence saying the device cannot go ahead
 // and what it waits for; flags are sentences for what does not stop it.
-export function partsSummary(answer) {
-  const standards = answer.newStandards ?? [];
-  const shared = (answer.newSharedComponents ?? []).filter(x => !standards.includes(x));
-  const waits = [
+// What a blocked answer waits for, in words: each new standard and new shared
+// part the library needs first.
+export function stopWaits(answer) {
+  const standards = answer?.newStandards ?? [];
+  const shared = (answer?.newSharedComponents ?? []).filter(x => !standards.includes(x));
+  return [
     ...standards.map(s => `the new standard ${s}`),
     ...shared.map(s => (s.includes('/') ? `the new shared part ${s}` : `a shared part for ${s}`)),
   ];
+}
+
+export function partsSummary(answer) {
+  const waits = stopWaits(answer);
   let stop = '';
   if (answer.blocked) {
     stop = waits.length

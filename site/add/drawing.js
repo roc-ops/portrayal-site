@@ -2,6 +2,7 @@
 // #1949). The drawing is the kit's renderProposal: the library's own renderer,
 // in Pyodide. Pure, so tests/add/ holds it under Node.
 import {faceFile} from '../faces.js';
+import {list} from './words.js';
 
 // The words the kit draws on every face, and the page puts on its 3D view,
 // whose textures carry no band.
@@ -17,7 +18,6 @@ export function faceLayout(result) {
   return {large: LARGE.filter(f => f in have), small: SMALL.filter(f => f in have)};
 }
 
-const list = xs => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs.at(-1)}`);
 
 // The notice a draft proposal carries: the faces it does not draw yet. ''
 // when all six are there.

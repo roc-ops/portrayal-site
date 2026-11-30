@@ -3470,6 +3470,33 @@ def check_lint_page(page, base):
     return bad
 
 
+# THE ADD A DEVICE PAGE's FIXTURES (tests/add/fixtures/). The near-identical
+# ones are not files: each is its original with one change, made here, so the
+# change is in view. {path: (original, old, new)}; `old` must occur once.
+ADD_FIXTURES = HERE / "tests" / "add" / "fixtures"
+_ADD_DERIVED = {
+    # one jack the library does not have, on line 443
+    "missing-component/device.yaml": ("all-in-library/device.yaml",
+                                      "{ref: common/rj45-ganged-eth@1, id: port-0,", "{ref: common/no-such-jack@1, id: port-0,"),
+    # the 24-jack block's ref, to a part the library does not have (line 112)
+    "layout/bad-ref.yaml": ("layout/layout.yaml",
+                            "          ref: common/rj45-ganged-eth@1\n", "          ref: common/no-such-jack@1\n"),
+    # the block's ref left out, so the layout cannot expand
+    "layout/no-ref.yaml": ("layout/layout.yaml", "          ref: common/rj45-ganged-eth@1\n", ""),
+}
+
+
+def add_fixture(path):
+    """The text of tests/add/fixtures/<path>, derived when it is a variant."""
+    if path in _ADD_DERIVED:
+        src, old, new = _ADD_DERIVED[path]
+        text = (ADD_FIXTURES / src).read_text()
+        if text.count(old) != 1:
+            raise AssertionError(f"fixture {path}: {old!r} is in {src} {text.count(old)} times, not once")
+        return text.replace(old, new)
+    return (ADD_FIXTURES / path).read_text()
+
+
 # THE ADD A DEVICE PAGE (Portrayal #1948), smoke: load /add, paste the
 # all-in-library fixture (tests/add/fixtures/, a modelled device from
 # Portrayal's library) into the device box, and see the library's own lint
@@ -3485,7 +3512,6 @@ def check_lint_page(page, base):
 def check_add_page(page, base):
     bad = []
     page.on("pageerror", lambda e: bad.append(f"add: uncaught {e}"))
-    fixtures = HERE / "tests" / "add" / "fixtures"
     lib = json.loads((HERE / "assets" / "dist" / "proposal" / "library.json").read_text())
     page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
     page.set_viewport_size({"width": 1280, "height": 900})
@@ -3495,7 +3521,7 @@ def check_add_page(page, base):
         bad.append("add: results show before anything is pasted")
 
     def paste(name):
-        page.fill("#deviceBox", (fixtures / name / "device.yaml").read_text())
+        page.fill("#deviceBox", add_fixture(f"{name}/device.yaml"))
         try:
             page.wait_for_selector("#addResults[data-checked]", timeout=READY_MS)
         except Exception:
@@ -3581,7 +3607,7 @@ def check_add_page(page, base):
 def check_add_parts(page, base):
     bad = []
     page.on("pageerror", lambda e: bad.append(f"parts: uncaught {e}"))
-    fixtures = HERE / "tests" / "add" / "fixtures" / "parts"
+    fixtures = ADD_FIXTURES / "parts"
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(f"{base}/add.html", wait_until="load")
     page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
@@ -3636,7 +3662,6 @@ def check_add_parts(page, base):
 def check_add_layout(page, base):
     bad = []
     page.on("pageerror", lambda e: bad.append(f"layout: uncaught {e}"))
-    fixtures = HERE / "tests" / "add" / "fixtures"
     page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(f"{base}/add.html", wait_until="load")
@@ -3645,7 +3670,7 @@ def check_add_layout(page, base):
         bad.append("layout: an expanded device.yaml shows before anything is pasted")
 
     def paste(path):
-        page.fill("#deviceBox", (fixtures / path).read_text())
+        page.fill("#deviceBox", add_fixture(path))
         try:
             page.wait_for_selector("#addResults[data-checked]", timeout=READY_MS)
         except Exception:
@@ -3745,7 +3770,6 @@ def check_add_layout(page, base):
 def check_add_drawn(page, base):
     bad = []
     page.on("pageerror", lambda e: bad.append(f"drawn: uncaught {e}"))
-    fixtures = HERE / "tests" / "add" / "fixtures" / "render"
     band = "PROPOSAL, not reviewed"
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(f"{base}/add.html", wait_until="load")
@@ -3762,7 +3786,7 @@ def check_add_drawn(page, base):
         return None
 
     def paste(name):
-        page.fill("#deviceBox", (fixtures / name / "device.yaml").read_text())
+        page.fill("#deviceBox", add_fixture(f"render/{name}/device.yaml"))
         return drawn()
 
     def shown():
@@ -3851,7 +3875,7 @@ def check_add_drawn(page, base):
 def check_add_prompts(page, base):
     bad = []
     page.on("pageerror", lambda e: bad.append(f"prompts: uncaught {e}"))
-    fixtures = HERE / "tests" / "add" / "fixtures"
+    fixtures = ADD_FIXTURES
     page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(f"{base}/add.html", wait_until="load")
@@ -3936,6 +3960,23 @@ def check_add_prompts(page, base):
         bad.append(f"prompts: removing the skin box did not give the contract lint's L3 error: {rows[:4]}")
     if any(r[0] == "component" and r[3] == "L3" for r in state_rows):
         bad.append("prompts: the contract was told its skin is missing while the skin box was there")
+
+    # The device is filed where its heading says, as prompt 2 told the
+    # assistant, not rebuilt from its name: here a heading the name alone
+    # would never give. A plain device.yaml pasted after it goes back to the
+    # path its own keys give.
+    reply = (fixtures / "reply" / "reply.md").read_text().replace(
+        "### device box: example/overlay-switch/device.yaml", "### device box: example/overlay-switch-24/device.yaml", 1)
+    page.fill("#deviceBox", reply)
+    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
+    shown = page.text_content("#devicePath")
+    if shown != "example/overlay-switch-24/device.yaml":
+        bad.append(f"prompts: the reply's device is filed at {shown!r}, not its heading's example/overlay-switch-24/device.yaml")
+    page.fill("#deviceBox", (fixtures / "all-in-library" / "device.yaml").read_text())
+    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
+    shown = page.text_content("#devicePath")
+    if shown != "juniper/ex3300-24t/device.yaml":
+        bad.append(f"prompts: a plain device.yaml after a reply is filed at {shown!r}, not juniper/ex3300-24t/device.yaml")
     return bad
 
 
@@ -3946,13 +3987,13 @@ def check_add_send(page, base):
     from urllib.parse import urlparse, parse_qs
     bad = []
     page.on("pageerror", lambda e: bad.append(f"send: uncaught {e}"))
-    fixtures = HERE / "tests" / "add" / "fixtures"
+    fixtures = ADD_FIXTURES
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(f"{base}/add.html", wait_until="load")
     page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
 
     def paste(path):
-        page.fill("#deviceBox", (fixtures / path).read_text())
+        page.fill("#deviceBox", add_fixture(path))
         page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
         return page.evaluate("""() => ({
             clean: document.getElementById('addSend').hasAttribute('data-clean'),
@@ -3986,8 +4027,40 @@ def check_add_send(page, base):
         bad.append(f"send: the request fills in {q.get('device')}, not Juniper Networks EX3300-24T")
     if "juniper-ex3300-24t-proposal.zip" not in (q.get("notes") or [""])[0]:
         bad.append(f"send: the request does not ask for the zip: {q.get('notes')}")
+    # An edit turns both off AT ONCE, not after the re-check, so a click can
+    # never ship the text that was checked before it: read in the same task
+    # as the input event.
+    stale = page.evaluate("""() => {
+        const box = document.getElementById('deviceBox');
+        box.value += '# an edit\\n';
+        box.dispatchEvent(new Event('input', {bubbles: true}));
+        return {off: document.getElementById('addDownload').disabled,
+                href: document.getElementById('addRequest').getAttribute('href')}; }""")
+    if not stale["off"] or stale["href"]:
+        bad.append(f"send: download or request stays on while the edited text is unchecked: {stale}")
+    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
+    page.wait_for_selector("#addSend[data-clean]", state="attached", timeout=READY_MS)
+
+    # A blocked parts answer turns both off and names what stops the device;
+    # a clear one turns them back on.
+    page.fill("#partsBox", (fixtures / "parts" / "every-group.txt").read_text())
+    try:
+        page.wait_for_function("document.getElementById('addSendWhy').textContent.startsWith('STOP')", timeout=10000)
+        why = page.text_content("#addSendWhy")
+        if not why.startswith("STOP") or "osfp-xd" not in why:
+            bad.append(f"send: a blocked parts answer does not say what stops the device: {why!r}")
+        if not page.evaluate("document.getElementById('addDownload').disabled"):
+            bad.append("send: download is on with a blocked parts answer")
+    except Exception:
+        bad.append("send: a blocked parts answer leaves download and request on")
+    page.fill("#partsBox", (fixtures / "parts" / "all-in-library.txt").read_text())
+    try:
+        page.wait_for_selector("#addSend[data-clean]", state="attached", timeout=10000)
+    except Exception:
+        bad.append(f"send: a clear parts answer does not turn them back on: {page.text_content('#addSendWhy')!r}")
+
     name, files = download()
-    want = {"devices/juniper/ex3300-24t/device.yaml": (fixtures / "all-in-library" / "device.yaml").read_text()}
+    want = {"devices/juniper/ex3300-24t/device.yaml": (fixtures / "all-in-library" / "device.yaml").read_text() + "# an edit\n"}
     if name != "juniper-ex3300-24t-proposal.zip" or files != want:
         bad.append(f"send: the download is {name} holding {sorted(files)}, not {sorted(want)} byte for byte")
 
@@ -4015,7 +4088,7 @@ def check_add_send(page, base):
 def check_add_components(page, base):
     bad = []
     page.on("pageerror", lambda e: bad.append(f"components: uncaught {e}"))
-    fixtures = HERE / "tests" / "add" / "fixtures"
+    fixtures = ADD_FIXTURES
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(f"{base}/add.html", wait_until="load")
     page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)

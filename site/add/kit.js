@@ -1,5 +1,6 @@
-// THE ONE PLACE THE ADD A DEVICE PAGE MEETS THE KIT. The page and its tests
-// import from here and nowhere else.
+// THE ONE PLACE THE ADD A DEVICE PAGE MEETS THE PROPOSAL KIT. The page and
+// its tests import @portrayal/kit/proposal from here and nowhere else. (The 3D
+// viewer and fflate are other kit modules, imported where they are used.)
 //
 // @portrayal/kit/proposal (Portrayal #1948) runs the library's own lint over a
 // proposal, in Pyodide in a background worker. It is vendored with the rest of
@@ -8,8 +9,13 @@
 // ../dist/proposal/ beside the PAGE, which is not where this site keeps it, so
 // every call is given this site's own.
 import * as kit from '../../vendor/proposal.js';
+import {DIST} from '../dist.js';
 
-export const BUNDLE_URL = new URL('../../assets/dist/proposal/', import.meta.url).href;
+// The site's one dist base (site/dist.js DIST, which is beside the site root),
+// as a URL from here, so Node tests reach the same files: the build's dist
+// folder, which here is assets/dist/, and its proposal bundle inside it.
+export const DIST_URL = new URL(`../../${DIST}`, import.meta.url).href;
+export const BUNDLE_URL = new URL('proposal/', DIST_URL).href;
 
 const withBundle = options => ({bundleUrl: BUNDLE_URL, ...options});
 
@@ -32,8 +38,7 @@ export const renderProposal = (files, options = {}) => kit.renderProposal(files,
 export const proposalDist = kit.proposalDist;
 
 // The parts check (#1951) reads components.json, vendors.json and
-// standards.json from the build's dist folder, which here is assets/dist/.
-export const DIST_URL = new URL('../../assets/dist/', import.meta.url).href;
+// standards.json from the build's dist folder, DIST_URL.
 
 // partsCheck(text, options) -> the parts answer (format 1). Plain JavaScript,
 // no Python: it needs no warmUp.

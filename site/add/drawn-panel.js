@@ -9,8 +9,8 @@
 import {renderProposal, proposalDist} from './kit.js';
 import {faceLayout, missingNotice, configLabel, faceFileName} from './drawing.js';
 import {siteDist} from '../dist.js';
+import {$} from './dom.js';
 
-const $ = id => document.getElementById(id);
 const section = $('addDrawn'), stage = $('add3d'), picker = $('addConfig');
 const status = t => { $('addDrawStatus').textContent = t; };
 const FACE_NAME = {front: 'Front', rear: 'Rear', top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right'};

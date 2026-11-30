@@ -6,7 +6,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {existsSync} from 'node:fs';
 import {fileURLToPath} from 'node:url';
-import {groupProblems, errorsBlock, devicePath, COPY_LEAD} from '../../site/add/model.js';
+import {groupProblems, errorsBlock, devicePath, filedPath, COPY_LEAD} from '../../site/add/model.js';
 import {BUNDLE_URL} from '../../site/add/kit.js';
 
 const p = (box, path, line, severity, rule) =>
@@ -71,9 +71,19 @@ test('a pasted device is filed where the library would keep it: vendor, then nam
 test("a finding on no file of the set is its own group, after the files", () => {
   const got = groupProblems([
     {box: null, path: null, line: null, severity: 'error', rule: 'L55', meaning: 'vendor folder'},
-    p('device', 'acme/x1/device.yaml', 3, 'warning', 'L2'),
+    p('device', 'acme/x1/device.yaml', 3, 'error', 'L2'),
   ]);
   assert.deepEqual(got.map(g => g.box), ['device', null]);
+});
+
+test('a box with errors comes before a box with only warnings, whatever the box; box order breaks ties', () => {
+  const got = groupProblems([
+    p('device', 'acme/x1/device.yaml', 3, 'warning', 'L2'),
+    p('skin', 'acme/psu/v1/skins/default.svg', 1, 'warning', 'L9'),
+    p('component', 'acme/psu/v1/contract.yaml', 1, 'error', 'L3'),
+    {box: null, path: null, line: null, severity: 'error', rule: 'L55', meaning: 'vendor folder'},
+  ]);
+  assert.deepEqual(got.map(g => g.box), ['component', null, 'device', 'skin']);
 });
 
 test('a skin box comes after the component boxes', () => {
@@ -105,4 +115,14 @@ test('in one box, a file with errors comes before a file with only warnings, wha
     p('layout', 'example/layout-switch/layout.yaml', 111, 'error', 'L5'),
   ]);
   assert.deepEqual(got.map(g => g.path), ['example/layout-switch/layout.yaml', 'devices/example']);
+});
+
+test("a reply's device is filed at its heading's path while the text is still that device", () => {
+  const dev = 'name: overlay-switch\nmanufacturer: Example\nformat: 1\n';
+  const heading = {path: 'example/overlay-switch-24/device.yaml', from: devicePath(dev, VENDORS)};
+  assert.equal(filedPath(dev, VENDORS, heading), 'example/overlay-switch-24/device.yaml');
+  assert.equal(filedPath(`${dev}# a typo fixed\n`, VENDORS, heading), 'example/overlay-switch-24/device.yaml', 'an edit keeps it');
+  assert.equal(filedPath('name: ex3300-24t\nmanufacturer: Juniper\n', VENDORS, heading), 'juniper/ex3300-24t/device.yaml',
+               'another device is filed by its own keys');
+  assert.equal(filedPath(dev, VENDORS, null), 'example/overlay-switch/device.yaml');
 });

@@ -3,35 +3,28 @@
 // nothing itself; site/add/kit.js is the one door to the kit, and
 // site/add/model.js lays the results out (by box and line, errors first) and
 // writes the block a visitor pastes back to their assistant.
-import {lintProposal, expandLayout, warmUp} from './kit.js';
-import {groupProblems, errorsBlock, devicePath, boxOf, expandedMarks, deviceNames} from './model.js';
+import {lintProposal, expandLayout, warmUp, componentBoxes, partsLibrary, DIST_URL} from './kit.js';
+import {groupProblems, errorsBlock, devicePath, boxOf, expandedMarks, deviceNames, isDeviceBox, filedPath} from './model.js';
 import {zipEntries, zipName, requestUrl, cleanState} from './request.js';
 import {proposalZip} from './zip.js';
-import {componentBoxes, partsLibrary} from './kit.js';
 import {fileState, offeredFrom} from './components.js';
 import {ruleHref} from '../lintcodes.js';
+import {$, el} from './dom.js';
+import {plural, capitalise} from './words.js';
 import {mountPartsPanel} from './parts-panel.js';
 import {drawProposal, clearDrawing} from './drawn-panel.js';
 import {mountPrompts} from './prompts-panel.js';
 import {splitReply} from './reply.js';
 
-const $ = id => document.getElementById(id);
-const el = (tag, attrs = {}, kids = []) => {
-  const n = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (k === 'class') n.className = v;
-    else if (k === 'text') n.textContent = v;
-    else n.setAttribute(k, v);
-  }
-  for (const c of [].concat(kids)) if (c != null) n.append(c);
-  return n;
-};
 
 const box = $('deviceBox'), drop = $('deviceDrop'), results = $('addResults');
 const status = t => { $('addStatus').textContent = t; };
 let vendors = null;
-let lastDevice = '';
-let sent = null;         // {files, expanded, result}: what the download and request are for     // the device box's text before a reply was pasted over it
+let lastDevice = '';     // the device box's text before a reply was pasted over it
+let heading = null;      // {path, from}: the path a reply's heading gave the device box's file
+let sent = null;         // {files, expanded, result}: what the download and request are for
+
+const filedAt = text => filedPath(text, vendors, heading);
 let errors = '';
 let run = 0;
 let timer = 0;
@@ -43,21 +36,33 @@ function ruleNode(rule) {
 
 // Download and request (#1954): for a clean proposal only, and otherwise off
 // with the reason.
-function showSend(r, files, expanded) {
-  const {clean, why} = cleanState(r);
-  sent = clean ? {files, expanded, result: r} : null;
-  $('addDownload').disabled = !clean;
+let checked = null;      // {result, files, expanded}: the last check, what showSend judges
+let partsAnswer = null;  // the parts answer, which can stop the device
+
+// Both off at once, before anything is checked again: a click can never ship
+// text that is not the text on show.
+function sendOff(why) {
+  sent = null;
+  $('addDownload').disabled = true;
+  $('addRequest').removeAttribute('href');
+  $('addRequest').setAttribute('aria-disabled', 'true');
+  $('addSend').toggleAttribute('data-clean', false);
+  $('addSendWhy').textContent = why;
+}
+
+function showSend() {
+  if (!checked) return sendOff('Check a proposal first.');
+  const {result: r, files, expanded} = checked;
+  const {clean, why} = cleanState(r, partsAnswer);
+  if (!clean) return sendOff(why);
+  sent = {files, expanded, result: r};
+  $('addDownload').disabled = false;
   const link = $('addRequest');
-  if (clean) {
-    const {vendor, model} = deviceNames(files[0].text, vendors);
-    link.href = requestUrl({vendor, model, library: r.library, zip: zipName(files)});
-    link.removeAttribute('aria-disabled');
-  } else {
-    link.removeAttribute('href');
-    link.setAttribute('aria-disabled', 'true');
-  }
-  $('addSendWhy').textContent = clean ? 'A clean proposal: it lints with no error at maturity modelled.' : why;
-  $('addSend').toggleAttribute('data-clean', clean);
+  const {vendor, model} = deviceNames(files[0].text, vendors);
+  link.href = requestUrl({vendor, model, library: r.library, zip: zipName(files)});
+  link.removeAttribute('aria-disabled');
+  $('addSendWhy').textContent = 'A clean proposal: it lints with no error at maturity modelled.';
+  $('addSend').toggleAttribute('data-clean', true);
 }
 
 $('addDownload').addEventListener('click', () => {
@@ -77,7 +82,7 @@ function render(r) {
   list.replaceChildren(...groups.map(g => el('section', {class: 'add-group', 'data-box': g.box ?? '', 'data-path': g.path ?? ''}, [
     el('h2', {class: 'add-group-head'}, g.box == null
       ? [el('span', {class: 'add-box-name', text: 'The proposal as a whole'})]
-      : [el('span', {class: 'add-box-name', text: `${g.box[0].toUpperCase()}${g.box.slice(1)} box`}),
+      : [el('span', {class: 'add-box-name', text: `${capitalise(g.box)} box`}),
          el('span', {class: 'add-box-path mono', text: g.path})]),
     el('ol', {class: 'add-list'}, g.problems.map(x => el('li', {class: 'add-problem', 'data-severity': x.severity}, [
       el('span', {class: 'add-line mono', text: Number.isFinite(x.line) ? `line ${x.line}` : 'file'}),
@@ -112,7 +117,7 @@ function render(r) {
   const w = r.problems.length - n;
   $('addCopy').disabled = !errors;
   $('addCopyNote').textContent = errors ? '' : 'No errors to copy.';
-  status(`${n} error${n === 1 ? '' : 's'}, ${w} warning${w === 1 ? '' : 's'}.`);
+  status(`${plural(n, 'error')}, ${plural(w, 'warning')}.`);
   results.hidden = false;
   results.dataset.checked = '';
 }
@@ -148,7 +153,7 @@ function setExtra({box: kind, path, text}, offer = null) {
     const note = el('p', {class: 'add-file-note', role: 'note'});
     const node = el('div', {class: 'add-box add-file-box', 'data-box': kind, 'data-path': path}, [
       el('span', {class: 'add-box-head'}, [
-        el('span', {class: 'add-box-name', text: `${kind[0].toUpperCase()}${kind.slice(1)}${kind === 'skin' ? ' (optional)' : ''}`}),
+        el('span', {class: 'add-box-name', text: `${capitalise(kind)}${kind === 'skin' ? ' (optional)' : ''}`}),
         el('span', {class: 'add-box-path mono', text: path}), remove]),
       why, note, area]);
     area.setAttribute('aria-label', `${kind} box: ${path}`);
@@ -183,7 +188,6 @@ function showState(e, problems) {
 // vendor part the parts answer or the device names, from the kit's
 // componentBoxes. An offered pair still empty is withdrawn when it is no
 // longer needed; one with text in it stays.
-let partsAnswer = null;
 let library = null;
 async function offerBoxes() {
   try {
@@ -191,7 +195,7 @@ async function offerBoxes() {
   } catch {
     return;                          // no pairs offered; pasting still works
   }
-  const files = [{box: boxOf(box.value), path: devicePath(box.value, vendors), text: box.value}];
+  const files = [{box: boxOf(box.value), path: filedAt(box.value), text: box.value}];
   const pairs = componentBoxes({answer: partsAnswer, files, library});
   const want = new Set();
   for (const p of pairs) {
@@ -206,12 +210,14 @@ async function offerBoxes() {
 }
 
 // A pasted reply: each file under a `### <box> box: <path>` heading goes to
-// its box. The device or layout file takes the device box; with none, the box
-// keeps what it had. false when the text is not a reply.
+// its box. The device or layout file takes the device box, filed at its
+// heading's path (model.js filedPath); with none, the box keeps what it had.
+// false when the text is not a reply.
 function takeReply() {
   const files = splitReply(box.value);
   if (!files) return false;
-  const main = files.find(f => f.box === 'device' || f.box === 'layout');
+  const main = files.find(f => isDeviceBox(f.box));
+  if (main) heading = {path: main.path, from: devicePath(main.text, vendors)};
   box.value = main ? main.text : lastDevice;
   for (const f of files) if (f !== main) setExtra(f);
   return true;
@@ -220,7 +226,9 @@ function takeReply() {
 async function check() {
   const text = box.value;
   lastDevice = text;
-  const path = devicePath(text, vendors);
+  checked = null;
+  sendOff('Checking…');
+  const path = filedAt(text);
   const kind = boxOf(text);
   $('devicePath').textContent = path;
   $('deviceBoxName').textContent = kind === 'layout' ? 'Layout' : 'Device';
@@ -246,7 +254,8 @@ async function check() {
     showExpanded(x);
     const r = await lintProposal(files);
     if (mine !== run) return;
-    showSend(r, files, x?.devices ?? []);
+    checked = {result: r, files, expanded: x?.devices ?? []};
+    showSend();
     render(r);
     for (const e of extras.values()) showState(e, r.problems);
     offerBoxes();
@@ -268,6 +277,8 @@ async function check() {
 // The results on show are for the old text the moment the text changes.
 const soon = () => {
   delete results.dataset.checked;
+  checked = null;
+  sendOff('Checking the changed text…');
   clearTimeout(timer);
   timer = setTimeout(check, 250);
 };
@@ -301,12 +312,14 @@ $('addCopy').addEventListener('click', async () => {
 });
 
 try {
-  vendors = await (await fetch('assets/dist/vendors.json')).json();
+  vendors = await (await fetch(new URL('vendors.json', DIST_URL))).json();
 } catch {
   vendors = null;                  // the path falls back to device.yaml
 }
 const prompts = mountPrompts();
-mountPartsPanel({onAnswer: a => { prompts.onAnswer(a); partsAnswer = a; offerBoxes(); }});
+mountPartsPanel({onAnswer: a => { prompts.onAnswer(a); partsAnswer = a; showSend(); offerBoxes(); }});
+// A changed parts list may stop the device: both off until its answer is in.
+$('partsBox').addEventListener('input', () => sendOff('Checking the changed parts list…'));
 document.body.dataset.addReady = '';
 // Python and the tools start now, while the visitor is still with their
 // assistant; a check made before they are up waits for them inside the kit.

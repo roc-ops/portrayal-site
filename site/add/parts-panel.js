@@ -4,18 +4,8 @@
 // line needs its own pull request first. The words are site/add/parts.js's.
 import {partsCheck} from './kit.js';
 import {GROUP_LABEL, partsSummary, lineAdvice} from './parts.js';
-
-const $ = id => document.getElementById(id);
-const el = (tag, attrs = {}, kids = []) => {
-  const n = document.createElement(tag);
-  for (const [k, v] of Object.entries(attrs)) {
-    if (k === 'class') n.className = v;
-    else if (k === 'text') n.textContent = v;
-    else n.setAttribute(k, v);
-  }
-  for (const c of [].concat(kids)) if (c != null) n.append(c);
-  return n;
-};
+import {$, el} from './dom.js';
+import {plural} from './words.js';
 
 export function mountPartsPanel({onAnswer} = {}) {
   const box = $('partsBox'), results = $('partsResults');
@@ -42,7 +32,7 @@ export function mountPartsPanel({onAnswer} = {}) {
       el('span', {class: 'parts-reason', text: l.reason}),
     ])));
     const who = [a.vendor?.name, a.model].filter(Boolean).join(' ');
-    status(`${who ? `${who}: ` : ''}${a.lines.length} line${a.lines.length === 1 ? '' : 's'} checked${a.blocked ? ', and the device is stopped' : ''}.`);
+    status(`${who ? `${who}: ` : ''}${plural(a.lines.length, 'line')} checked${a.blocked ? ', and the device is stopped' : ''}.`);
     results.hidden = false;
     results.dataset.checked = '';
     onAnswer?.(a);

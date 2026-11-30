@@ -5,8 +5,7 @@
 // blocked.
 import {loadPrompts, promptTwo} from './kit.js';
 import {promptTwoState} from './reply.js';
-
-const $ = id => document.getElementById(id);
+import {$} from './dom.js';
 
 async function copy(text, note) {
   try {
