@@ -4182,16 +4182,39 @@ def check_add_svg_safety(page, base):
     import zipfile
     bad = []
     page.on("pageerror", lambda e: bad.append(f"svg: uncaught {e}"))
+    # Script (an onerror, a <script>) and every way a pasted skin could make
+    # the page load something: a CSS-escaped url( (u\\72l), an XHTML <img>
+    # inside the SVG, an upper-case URL( (Portrayal 2958383c4) and an
+    # image-set() of a bare string. This is the real-parser test the kit's own
+    # tests (a fake DOM) cannot make: the real kit, through the page, in
+    # Chromium. Every load points at a host that must never be asked for.
     evil = ('<image href="x" onerror="window.__pwned=1" width="1" height="1"/>\n'
-            '  <script>window.__pwned=2</script>\n</svg>')
+            '  <script>window.__pwned=2</script>\n'
+            '  <rect width="1" height="1" style="background-image:u\\72l(http://pwned.invalid/e.png)"/>\n'
+            '  <img xmlns="http://www.w3.org/1999/xhtml" src="http://pwned.invalid/i.png"/>\n'
+            '  <rect width="1" height="1" style="mask:URL(http://pwned.invalid/m.png)"/>\n'
+            '  <rect width="1" height="1" style="mask-image:image-set(\'http://pwned.invalid/s.png\' 1x)"/>\n'
+            '</svg>')
+    asked = []
+    page.on("request", lambda r: asked.append(r.url) if "pwned.invalid" in r.url else None)
     reply = add_fixture("reply/reply.md")
     skin_end = reply.index("</svg>", reply.index("### skin box"))
     reply = reply[:skin_end] + evil + reply[skin_end + len("</svg>"):]
+    # Proposal TEXT is markup-free on the page too: it is escaped in the SVG
+    # but raw in the build's source.json, and the page shows some of it (a
+    # configuration's description in the switcher, the parts list's model).
+    tag = '<img src=x onerror="window.__pwned=3">'
+    reply = reply.replace("description: two supplies, one fan, no transceivers fitted",
+                          f"description: '{tag} two supplies, one fan'", 1)
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(f"{base}/add.html", wait_until="load")
     page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
     pwned = lambda: page.evaluate("window.__pwned ?? null")
 
+    page.fill("#partsBox", add_fixture("parts/every-group.txt").replace("model: AX-1", f"model: AX-1 {tag}", 1))
+    page.wait_for_selector("#partsResults[data-checked]", state="attached", timeout=READY_MS)
+    if tag not in page.text_content("#partsStatus"):
+        bad.append(f"svg: the parts list's model is not shown as text: {page.text_content('#partsStatus')!r}")
     page.fill("#deviceBox", reply)
     page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
     rules = page.evaluate("""() => [...document.querySelectorAll('#addProblems .add-problem')].map(r =>
@@ -4209,6 +4232,11 @@ def check_add_svg_safety(page, base):
           (await (await fetch(a.href)).blob()).type)) })""")
     if got["canvas"] or "unsafe" not in got["skipped"]:
         bad.append(f"svg: the 3D view was given an unsafe proposal, or does not say why it is skipped: {got['skipped']!r} canvas={got['canvas']}")
+    labels = page.evaluate("[...document.querySelectorAll('#addConfig option')].map(o => o.textContent)")
+    if not any(tag in t for t in labels):
+        bad.append(f"svg: the configuration's description is not shown as text: {labels}")
+    if page.evaluate("!!document.querySelector('main img[src=\"x\"]')"):
+        bad.append("svg: proposal text became an element on the page")
     if not got["types"] or any(t != "application/octet-stream" for t in got["types"]):
         bad.append(f"svg: a face's SVG link is not an octet-stream blob: {got['types']}")
     # A face link opened as a page (here in a frame, which runs a rendered SVG
@@ -4235,6 +4263,68 @@ def check_add_svg_safety(page, base):
     page.wait_for_timeout(500)
     if pwned() is not None:
         bad.append(f"svg: the pasted skin's script ran in the page (window.__pwned = {pwned()!r})")
+    if asked:
+        bad.append(f"svg: the pasted skin made the page load {sorted(set(asked))}")
+    return bad
+
+
+# PROPOSAL TEXT IN THE KIT'S SHELL (Portrayal 0f414da24, a third kit
+# review): the shell's tree rows a legend by its words, and once put them into
+# innerHTML unescaped. /add itself shows faces as images and 3D, not the shell,
+# but the kit's shell reads the same build any page could hand it. So mount
+# the real createShell, in Chromium, over a proposal whose legend is markup,
+# from inside /add, and hold that the words are rowed as words: no script, no
+# load, and the legend readable in the tree.
+@extra("the kit's shell over a proposal shows a legend that is markup as its words: nothing runs, nothing loads")
+def check_add_shell_text(page, base):
+    bad = []
+    page.on("pageerror", lambda e: bad.append(f"shell: uncaught {e}"))
+    asked = []
+    page.on("request", lambda r: asked.append(r.url) if "pwned.invalid" in r.url else None)
+    legend = "<img src=x onerror=window.__p=1>"
+    reply = add_fixture("reply/reply.md")
+    device = reply.split("```yaml\n", 1)[1].split("```", 1)[0]
+    old = "text: OVL-SW,"
+    if device.count(old) != 1:
+        return [f"shell: the fixture's legend {old!r} is not there once"]
+    device = device.replace(old, "text: '" + legend + "',")
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(f"{base}/add.html", wait_until="load")
+    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
+    # The whole reply, so the vendor PSU the device names comes with it.
+    page.fill("#deviceBox", reply.replace(reply.split("```yaml\n", 1)[1].split("```", 1)[0], device, 1))
+    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
+    try:
+        page.wait_for_selector("#addDrawn[data-drawn]", state="attached", timeout=READY_MS)
+    except Exception:
+        bad.append(f"shell: the proposal was not drawn: {page.text_content('#addDrawStatus')!r}")
+    got = page.evaluate("""async () => {
+        const kit = await import('./site/add/kit.js');
+        const {siteDist} = await import('./site/dist.js');
+        const {createShell} = await import('./vendor/shell.js');
+        const files = [{box: 'device', path: document.getElementById('devicePath').textContent,
+                        text: document.getElementById('deviceBox').value},
+          ...[...document.querySelectorAll('#addFiles .add-file-box')].map(b =>
+            ({box: b.dataset.box, path: b.dataset.path, text: b.querySelector('textarea').value}))];
+        const r = await kit.renderProposal(files);
+        const host = document.createElement('div');
+        host.id = 'shellHost';
+        document.body.append(host);
+        const shell = createShell({title: 'Proposal', dist: kit.proposalDist(r, await siteDist()), mount: host, device: r.device});
+        await shell.ready;
+        await new Promise(ok => setTimeout(ok, 1000));
+        return {tree: host.querySelector('#tree')?.textContent ?? '',
+                imgs: host.querySelectorAll('#tree img, #crumb img, #inspect img').length};
+    }""")
+    if legend not in got["tree"]:
+        bad.append(f"shell: the tree does not show the legend as its words: {got['tree'][:200]!r}")
+    if got["imgs"]:
+        bad.append(f"shell: the legend became {got['imgs']} element(s) in the shell")
+    page.wait_for_timeout(500)
+    if page.evaluate("window.__p ?? null") is not None:
+        bad.append("shell: a legend's markup ran as script in the shell (window.__p set)")
+    if asked:
+        bad.append(f"shell: the proposal made the page load {sorted(set(asked))}")
     return bad
 
 
