@@ -80,15 +80,35 @@
           Check a device your assistant wrote.
         </h1>
         <p class="sub">
-          Paste the <code class="sc-code">device.yaml</code> your chat assistant
-          wrote, or drop the file, and the page checks it with the library's own
-          lint, in your browser. Nothing is sent anywhere. Errors come first;
-          copy them back to the assistant, paste the file it sends again, and
-          repeat until nothing is left to fix.
+          First paste the parts list your chat assistant wrote: the page says
+          which parts the library already has, which are new, and whether
+          anything stops the device. Then paste the <code class="sc-code">device.yaml</code>,
+          or drop the file, and the page checks it with the library's own lint,
+          in your browser. Nothing is sent anywhere. Errors come first; copy
+          them back to the assistant, paste the file it sends again, and repeat
+          until nothing is left to fix.
         </p>
       </div>
 
       <div class="show add-shell">
+        <section class="parts-panel" aria-labelledby="partsHead">
+          <label class="add-box" for="partsBox">
+            <span class="add-box-head">
+              <span class="add-box-name" id="partsHead">Parts list</span>
+              <span class="add-box-path mono">step 1: what the device is made of</span>
+            </span>
+            <textarea id="partsBox" spellcheck="false" autocomplete="off" wrap="off" rows="8"
+              placeholder="Paste the parts list your assistant wrote: a vendor: line, a model: line, then one - port: or - part: line each."></textarea>
+          </label>
+          <p class="add-status mono" id="partsStatus" aria-live="polite">Waiting for a parts list.</p>
+          <div id="partsResults" hidden>
+            <p class="parts-stop" id="partsStop" role="alert" hidden></p>
+            <ul class="parts-counts" id="partsCounts"></ul>
+            <ul class="parts-flags" id="partsFlags"></ul>
+            <ol class="parts-lines" id="partsLines"></ol>
+          </div>
+        </section>
+
         <label class="add-box" id="deviceDrop" for="deviceBox">
           <span class="add-box-head">
             <span class="add-box-name">Device</span>

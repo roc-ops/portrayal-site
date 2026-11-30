@@ -19,3 +19,11 @@ export const warmUp = (options = {}) => kit.warmUp(withBundle(options));
 
 // lintProposal(files, options) -> {problems, skipped, library, maturity}.
 export const lintProposal = (files, options = {}) => kit.lintProposal(files, withBundle(options));
+
+// The parts check (#1951) reads components.json, vendors.json and
+// standards.json from the build's dist folder, which here is assets/dist/.
+export const DIST_URL = new URL('../../assets/dist/', import.meta.url).href;
+
+// partsCheck(text, options) -> the parts answer (format 1). Plain JavaScript,
+// no Python: it needs no warmUp.
+export const partsCheck = (text, options = {}) => kit.partsCheck(text, {distUrl: DIST_URL, ...options});

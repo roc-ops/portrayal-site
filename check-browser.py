@@ -3571,6 +3571,67 @@ def check_add_page(page, base):
     return bad
 
 
+# THE PARTS PANEL ON /add (Portrayal #1951): paste a parts list and see the
+# kit's parts answer laid out - the count per group, each line's group and
+# what to do (write a ref, choose from the photo, pick from a list), the STOP
+# when the answer is blocked, and the flags that do not stop it. The fixture
+# has a line of every kind; its answer is the kit's partsCheck over the
+# vendored index (tests/add/parts.test.mjs holds the same answer under Node).
+@extra("add.html's parts panel shows the parts answer: counts per group, each line, pick lists and the stop")
+def check_add_parts(page, base):
+    bad = []
+    page.on("pageerror", lambda e: bad.append(f"parts: uncaught {e}"))
+    fixtures = HERE / "tests" / "add" / "fixtures" / "parts"
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(f"{base}/add.html", wait_until="load")
+    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
+    if page.is_visible("#partsResults"):
+        bad.append("parts: an answer shows before a parts list is pasted")
+
+    def paste(name):
+        page.fill("#partsBox", (fixtures / name).read_text())
+        page.wait_for_selector("#partsResults[data-checked]", timeout=READY_MS)
+        return page.evaluate("""() => ({
+            counts: Object.fromEntries([...document.querySelectorAll('#partsCounts [data-group]')]
+                .map(n => [n.dataset.group, +n.querySelector('.parts-count').textContent])),
+            lines: Object.fromEntries([...document.querySelectorAll('#partsLines .parts-line')].map(n => [n.dataset.n, {
+                group: n.dataset.group, blocking: n.dataset.blocking === 'true',
+                advice: n.querySelector('.parts-advice')?.textContent ?? '',
+                picks: [...n.querySelectorAll('.parts-pick')].map(p => p.textContent) }])),
+            stop: document.getElementById('partsStop')?.checkVisibility() ? document.getElementById('partsStop').textContent : '',
+            flags: [...document.querySelectorAll('#partsFlags li')].map(n => n.textContent) })""")
+
+    got = paste("every-group.txt")
+    want = {"in-library": 2, "new-vendor-component": 1, "new-shared-component": 2, "unsure": 1}
+    if got["counts"] != want:
+        bad.append(f"parts: counts {got['counts']}, want {want}")
+    lines = got["lines"]
+    expect = {"3": "in-library", "4": "in-library", "5": "new-vendor-component", "6": "new-shared-component",
+              "7": "unsure", "8": "new-shared-component"}
+    for n, g in expect.items():
+        if lines.get(n, {}).get("group") != g:
+            bad.append(f"parts: line {n} is {lines.get(n, {}).get('group')!r}, want {g}")
+    if not lines.get("3", {}).get("advice", "").startswith("Write std/rj45-ganged@"):
+        bad.append(f"parts: line 3 says {lines.get('3', {}).get('advice')!r}")
+    if "Choose from the photo" not in lines.get("4", {}).get("advice", ""):
+        bad.append(f"parts: the port with no form says {lines.get('4', {}).get('advice')!r}")
+    if len(lines.get("7", {}).get("picks", [])) < 2:
+        bad.append(f"parts: the unsure line has no pick list: {lines.get('7')}")
+    if not (lines.get("6", {}).get("blocking") and lines.get("8", {}).get("blocking")):
+        bad.append("parts: the new shared part and the new standard are not marked blocking")
+    if not got["stop"].startswith("Stop:") or "osfp-xd" not in got["stop"]:
+        bad.append(f"parts: the blocked answer's stop reads {got['stop']!r}")
+    if not any("acme-networks" in f for f in got["flags"]):
+        bad.append(f"parts: the unknown vendor is not flagged: {got['flags']}")
+
+    got = paste("all-in-library.txt")
+    if got["stop"]:
+        bad.append(f"parts: an all-in-library list shows a stop: {got['stop']!r}")
+    if got["counts"].get("in-library") != 3 or sum(got["counts"].values()) != 3:
+        bad.append(f"parts: the all-in-library counts are {got['counts']}")
+    return bad
+
+
 @extra("configuredFace snapshots swaps/fields, immune to the caller mutating them before awaiting")
 def check_configured_face_snapshot(page, base):
     bad = []

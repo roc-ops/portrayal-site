@@ -6,6 +6,7 @@
 import {lintProposal, warmUp} from './kit.js';
 import {groupProblems, errorsBlock, devicePath} from './model.js';
 import {ruleHref} from '../lintcodes.js';
+import {mountPartsPanel} from './parts-panel.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, attrs = {}, kids = []) => {
@@ -130,6 +131,7 @@ try {
 } catch {
   vendors = null;                  // the path falls back to device.yaml
 }
+mountPartsPanel();
 document.body.dataset.addReady = '';
 // Python and the tools start now, while the visitor is still with their
 // assistant; a check made before they are up waits for them inside the kit.
