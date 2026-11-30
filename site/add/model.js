@@ -6,8 +6,9 @@
 // The opening words of the block a visitor pastes back to their assistant.
 export const COPY_LEAD = 'Fix these and send each file again as its own block, headed by the box it goes in.';
 
-const BOX_ORDER = ['device', 'layout', 'component'];
-const boxRank = b => (BOX_ORDER.includes(b) ? BOX_ORDER.indexOf(b) : BOX_ORDER.length);
+// box null is a finding on no file of the set (the kit's word for it): last.
+const BOX_ORDER = ['device', 'layout', 'component', 'skin'];
+const boxRank = b => (b == null ? BOX_ORDER.length + 1 : BOX_ORDER.includes(b) ? BOX_ORDER.indexOf(b) : BOX_ORDER.length);
 const sevRank = s => (s === 'error' ? 0 : 1);
 const lineOf = x => (Number.isFinite(x.line) ? x.line : 0);
 
@@ -21,7 +22,7 @@ export function groupProblems(problems) {
     groups.get(key).problems.push(x);
   }
   const out = [...groups.values()].sort((a, b) =>
-    boxRank(a.box) - boxRank(b.box) || String(a.path).localeCompare(String(b.path)));
+    boxRank(a.box) - boxRank(b.box) || String(a.path ?? '').localeCompare(String(b.path ?? '')));
   for (const g of out) {
     g.problems.sort((a, b) => sevRank(a.severity) - sevRank(b.severity) || lineOf(a) - lineOf(b));
   }
@@ -35,15 +36,18 @@ const sentence = s => {
 
 // One plain-text block of every error, by box and line, for the assistant.
 // Warnings are left out: the block asks for fixes, and a warning is not one.
-// '' when there is no error.
+// Each error carries the rule's meaning, what lint said about this file, and
+// the fix. '' when there is no error.
 export function errorsBlock(problems) {
   const lines = [];
   for (const g of groupProblems(problems)) {
     for (const x of g.problems) {
       if (x.severity !== 'error') continue;
-      const where = `${x.box} box, ${x.path}${Number.isFinite(x.line) ? `, line ${x.line}` : ''}`;
+      const where = x.box == null ? 'the proposal as a whole'
+        : `${x.box} box, ${x.path}${Number.isFinite(x.line) ? `, line ${x.line}` : ''}`;
+      const said = x.message ? ` Lint said: ${sentence(x.message)}` : '';
       const fix = x.hint ? ` Fix: ${sentence(x.hint)}` : '';
-      lines.push(`- ${where}: ${x.rule} ${sentence(x.meaning)}${fix}`);
+      lines.push(`- ${where}: ${x.rule} ${sentence(x.meaning)}${said}${fix}`);
     }
   }
   return lines.length ? `${COPY_LEAD}\n\n${lines.join('\n')}\n` : '';

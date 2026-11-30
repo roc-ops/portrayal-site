@@ -1,9 +1,21 @@
 // THE ONE PLACE THE ADD A DEVICE PAGE MEETS THE KIT. The page and its tests
-// import lintProposal from here and nowhere else.
+// import from here and nowhere else.
 //
-// TODO(Portrayal #1948): @portrayal/kit/proposal is being built on Portrayal's
-// add-a-device branch. Until it is vendored, this re-exports a stand-in with
-// the same signature and result shape. To swap: vendor the kit's proposal
-// module and change the line below to
-//   export {lintProposal} from '../../vendor/proposal.js';
-export {lintProposal} from './stub-proposal.js';
+// @portrayal/kit/proposal (Portrayal #1948) runs the library's own lint over a
+// proposal, in Pyodide in a background worker. It is vendored with the rest of
+// the kit by refresh-assets.sh, and its tools with it: the build's proposal
+// bundle, at assets/dist/proposal/. The kit's default bundle URL is
+// ../dist/proposal/ beside the PAGE, which is not where this site keeps it, so
+// every call is given this site's own.
+import * as kit from '../../vendor/proposal.js';
+
+export const BUNDLE_URL = new URL('../../assets/dist/proposal/', import.meta.url).href;
+
+const withBundle = options => ({bundleUrl: BUNDLE_URL, ...options});
+
+// Start Python and the tools when the page opens, so the first check pays only
+// for lint. Resolves {library}.
+export const warmUp = (options = {}) => kit.warmUp(withBundle(options));
+
+// lintProposal(files, options) -> {problems, skipped, library, maturity}.
+export const lintProposal = (files, options = {}) => kit.lintProposal(files, withBundle(options));

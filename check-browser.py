@@ -3472,58 +3472,102 @@ def check_lint_page(page, base):
 
 # THE ADD A DEVICE PAGE (Portrayal #1948), smoke: load /add, paste the
 # all-in-library fixture (tests/add/fixtures/, a modelled device from
-# Portrayal's library) into the device box, and see lint results for it: a
-# group for that file by box, each finding with its rule, meaning and hint,
-# the skipped rules with L53 among them, the library's date, and the
-# "PROPOSAL, not reviewed" band. What the findings are is the kit's, and is
-# held by tests/add and the kit's own tests; this holds that the page shows them.
-@extra("add.html lints a pasted device.yaml and shows results by box, the skipped rules and the library date")
+# Portrayal's library) into the device box, and see the library's own lint
+# results for it: a group for that file by box, each finding with its rule,
+# meaning and line, the skipped rules with L53 among them, the library's date
+# and commit as the vendored bundle states them, and the "PROPOSAL, not
+# reviewed" band. Then the same device with one component the library does not
+# have: an L5 error on that line, and "Copy errors for the assistant" puts it on
+# the clipboard under the block's opening words. The lint itself is the kit's,
+# run in Pyodide (from its CDN) over assets/dist/proposal/; this holds that the
+# page shows what it returns, and that it really ran.
+@extra("add.html lints a pasted device.yaml with the library's lint, shows results by box, and copies the errors")
 def check_add_page(page, base):
     bad = []
     page.on("pageerror", lambda e: bad.append(f"add: uncaught {e}"))
-    text = (HERE / "tests" / "add" / "fixtures" / "all-in-library" / "device.yaml").read_text()
+    fixtures = HERE / "tests" / "add" / "fixtures"
+    lib = json.loads((HERE / "assets" / "dist" / "proposal" / "library.json").read_text())
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(f"{base}/add.html", wait_until="load")
     page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
     if page.is_visible("#addResults"):
         bad.append("add: results show before anything is pasted")
-    page.fill("#deviceBox", text)
-    try:
-        page.wait_for_selector("#addResults[data-checked]", timeout=READY_MS)
-    except Exception:
-        return bad + ["add: no results after pasting the all-in-library fixture"]
-    got = page.evaluate("""() => ({
-        groups: [...document.querySelectorAll('#addProblems .add-group')].map(g => ({
-            box: g.dataset.box, path: g.dataset.path,
-            rows: [...g.querySelectorAll('.add-problem')].map(r => ({
-                sev: r.dataset.severity, rule: r.querySelector('.add-rule')?.textContent,
-                line: r.querySelector('.add-line')?.textContent,
-                meaning: r.querySelector('.add-meaning')?.textContent })) })),
-        skipped: [...document.querySelectorAll('#addSkipped [data-rule]')].map(n => n.dataset.rule),
-        library: document.getElementById('addLibrary')?.textContent ?? '',
-        band: document.getElementById('addBand')?.textContent ?? '',
-        bandShown: !!document.getElementById('addBand')?.checkVisibility(),
-        shown: !!document.getElementById('addResults')?.checkVisibility() })""")
+
+    def paste(name):
+        page.fill("#deviceBox", (fixtures / name / "device.yaml").read_text())
+        try:
+            page.wait_for_selector("#addResults[data-checked]", timeout=READY_MS)
+        except Exception:
+            return f"add: no results after pasting the {name} fixture: {page.text_content('#addStatus')!r}"
+        return None
+
+    def shown():
+        return page.evaluate("""() => ({
+            groups: [...document.querySelectorAll('#addProblems .add-group')].map(g => ({
+                box: g.dataset.box, path: g.dataset.path,
+                rows: [...g.querySelectorAll('.add-problem')].map(r => ({
+                    sev: r.dataset.severity, rule: r.querySelector('.add-rule')?.textContent,
+                    line: r.querySelector('.add-line')?.textContent,
+                    meaning: r.querySelector('.add-meaning')?.textContent })) })),
+            clean: !!document.querySelector('#addProblems .add-clean'),
+            skipped: [...document.querySelectorAll('#addSkipped [data-rule]')].map(n => n.dataset.rule),
+            library: document.getElementById('addLibrary')?.textContent ?? '',
+            band: document.getElementById('addBand')?.textContent ?? '',
+            bandShown: !!document.getElementById('addBand')?.checkVisibility(),
+            copyOff: !!document.getElementById('addCopy')?.disabled,
+            shown: !!document.getElementById('addResults')?.checkVisibility() })""")
+
+    miss = paste("all-in-library")
+    if miss:
+        return bad + [miss]
+    got = shown()
     if not got["shown"]:
         bad.append("add: the results are not visible")
-    want = ("device", "juniper/ex3300-24t/device.yaml")
-    if not got["groups"] or (got["groups"][0]["box"], got["groups"][0]["path"]) != want:
-        bad.append(f"add: first group is {[(g['box'], g['path']) for g in got['groups']]}, want {want}")
     rows = [r for g in got["groups"] for r in g["rows"]]
-    if not rows:
-        bad.append("add: no finding rows for the pasted device")
+    if not rows and not got["clean"]:
+        bad.append("add: neither findings nor 'no problems' for the all-in-library fixture")
+    if rows and got["groups"][0]["box"] == "device" and got["groups"][0]["path"] != "juniper/ex3300-24t/device.yaml":
+        bad.append(f"add: the device box's file is {got['groups'][0]['path']!r}")
+    errs = [r for r in rows if r["sev"] == "error"]
+    if errs:
+        bad.append(f"add: the all-in-library fixture has errors: {errs[:3]}")
+    for g in got["groups"]:
+        sevs = [r["sev"] for r in g["rows"]]
+        if sevs != sorted(sevs, key=lambda v: v != "error"):
+            bad.append(f"add: warnings before errors in {g['path']}: {sevs}")
     for r in rows:
-        if not (r["rule"] and r["meaning"] and r["line"]):
-            bad.append(f"add: a finding without its rule, meaning or line: {r}")
-    sevs = [r["sev"] for g in got["groups"] for r in g["rows"]]
-    if sevs != sorted(sevs, key=lambda s: s != "error") and len(got["groups"]) == 1:
-        bad.append(f"add: warnings before errors: {sevs}")
+        if not (re.fullmatch(r"L\d+", r["rule"] or "") and r["meaning"] and r["line"]):
+            bad.append(f"add: a finding without a lint rule, meaning or line: {r}")
     if "L53" not in got["skipped"]:
         bad.append(f"add: the skipped rules {got['skipped']} do not list the lock check L53")
-    if not re.search(r"\d{4}-\d{2}-\d{2}", got["library"]):
-        bad.append(f"add: no library date: {got['library']!r}")
+    if lib["date"] not in got["library"] or lib["commit"] not in got["library"]:
+        bad.append(f"add: the library line {got['library']!r} does not name {lib['date']} and {lib['commit']}")
     if "PROPOSAL, not reviewed" not in got["band"] or not got["bandShown"]:
         bad.append(f"add: no visible 'PROPOSAL, not reviewed' band: {got['band']!r}")
+
+    miss = paste("missing-component")
+    if miss:
+        return bad + [miss]
+    got = shown()
+    dev = next((g for g in got["groups"] if g["box"] == "device"), None)
+    l5 = [r for r in (dev or {}).get("rows", []) if r["rule"] == "L5" and r["sev"] == "error"]
+    if not l5 or l5[0]["line"] != "line 443":
+        bad.append(f"add: no L5 error at line 443 for common/no-such-jack@1: {(dev or {}).get('rows', [])[:4]}")
+    if dev and dev["rows"] and dev["rows"][0]["sev"] != "error":
+        bad.append("add: the device box's first finding is not an error")
+    if got["copyOff"]:
+        return bad + ["add: 'Copy errors for the assistant' is disabled with an error on the page"]
+    page.click("#addCopy")
+    try:
+        page.wait_for_function("document.getElementById('addCopyNote').textContent.startsWith('Copied')", timeout=5000)
+        clip = page.evaluate("navigator.clipboard.readText()")
+    except Exception:
+        return bad + [f"add: copying said {page.text_content('#addCopyNote')!r}"]
+    if not clip.startswith("Fix these and send each file again as its own block"):
+        bad.append(f"add: the copied block begins {clip[:60]!r}")
+    if "device box, juniper/ex3300-24t/device.yaml, line 443: L5" not in clip:
+        bad.append(f"add: the copied block does not carry the L5 on line 443: {clip[:300]!r}")
     return bad
 
 

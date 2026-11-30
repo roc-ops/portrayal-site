@@ -3,7 +3,7 @@
 // nothing itself; site/add/kit.js is the one door to the kit, and
 // site/add/model.js lays the results out (by box and line, errors first) and
 // writes the block a visitor pastes back to their assistant.
-import {lintProposal} from './kit.js';
+import {lintProposal, warmUp} from './kit.js';
 import {groupProblems, errorsBlock, devicePath} from './model.js';
 import {ruleHref} from '../lintcodes.js';
 
@@ -34,16 +34,17 @@ function ruleNode(rule) {
 function render(r) {
   const groups = groupProblems(r.problems);
   const list = $('addProblems');
-  list.replaceChildren(...groups.map(g => el('section', {class: 'add-group', 'data-box': g.box, 'data-path': g.path}, [
-    el('h2', {class: 'add-group-head'}, [
-      el('span', {class: 'add-box-name', text: `${g.box[0].toUpperCase()}${g.box.slice(1)} box`}),
-      el('span', {class: 'add-box-path mono', text: g.path}),
-    ]),
+  list.replaceChildren(...groups.map(g => el('section', {class: 'add-group', 'data-box': g.box ?? '', 'data-path': g.path ?? ''}, [
+    el('h2', {class: 'add-group-head'}, g.box == null
+      ? [el('span', {class: 'add-box-name', text: 'The proposal as a whole'})]
+      : [el('span', {class: 'add-box-name', text: `${g.box[0].toUpperCase()}${g.box.slice(1)} box`}),
+         el('span', {class: 'add-box-path mono', text: g.path})]),
     el('ol', {class: 'add-list'}, g.problems.map(x => el('li', {class: 'add-problem', 'data-severity': x.severity}, [
       el('span', {class: 'add-line mono', text: Number.isFinite(x.line) ? `line ${x.line}` : 'file'}),
       el('span', {class: 'lr-sev', 'data-sev': x.severity === 'error' ? 'error' : 'warn', text: x.severity}),
       ruleNode(x.rule),
       el('span', {class: 'add-meaning', text: x.meaning}),
+      x.message ? el('span', {class: 'add-message mono', text: x.message}) : null,
       x.hint ? el('span', {class: 'add-hint', text: `Fix: ${x.hint}`}) : null,
     ]))),
   ])));
@@ -77,15 +78,25 @@ async function check() {
     return;
   }
   status('Checking…');
+  delete results.dataset.checked;
   try {
     const r = await lintProposal([{box: 'device', path, text}]);
     if (mine === run) render(r);
   } catch (e) {
-    if (mine === run) status(`The check could not run: ${e?.message ?? e}`);
+    if (mine === run) {
+      results.hidden = true;
+      delete results.dataset.checked;
+      status(`The check could not run: ${e?.message ?? e}`);
+    }
   }
 }
 
-const soon = () => { clearTimeout(timer); timer = setTimeout(check, 250); };
+// The results on show are for the old text the moment the text changes.
+const soon = () => {
+  delete results.dataset.checked;
+  clearTimeout(timer);
+  timer = setTimeout(check, 250);
+};
 box.addEventListener('input', soon);
 
 async function takeFile(file) {
@@ -120,4 +131,10 @@ try {
   vendors = null;                  // the path falls back to device.yaml
 }
 document.body.dataset.addReady = '';
+// Python and the tools start now, while the visitor is still with their
+// assistant; a check made before they are up waits for them inside the kit.
+status('Starting the checker…');
+warmUp().then(({library}) => {
+  if (!box.value.trim()) status(`Ready: the library as of ${library?.date ?? 'an unknown date'}. Waiting for a device.yaml.`);
+}, e => status(`The checker could not start: ${e?.message ?? e}`));
 if (box.value.trim()) check();
