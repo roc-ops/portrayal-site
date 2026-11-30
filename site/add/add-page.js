@@ -7,6 +7,8 @@ import {lintProposal, expandLayout, warmUp} from './kit.js';
 import {groupProblems, errorsBlock, devicePath, boxOf, expandedMarks, deviceNames} from './model.js';
 import {zipEntries, zipName, requestUrl, cleanState} from './request.js';
 import {proposalZip} from './zip.js';
+import {componentBoxes, partsLibrary} from './kit.js';
+import {fileState, offeredFrom} from './components.js';
 import {ruleHref} from '../lintcodes.js';
 import {mountPartsPanel} from './parts-panel.js';
 import {drawProposal, clearDrawing} from './drawn-panel.js';
@@ -137,24 +139,70 @@ function showExpanded(x) {
 // drawing read. A reply pasted again replaces the files it names.
 const extras = new Map();          // path -> {box, path, area}
 
-function setExtra({box: kind, path, text}) {
+function setExtra({box: kind, path, text}, offer = null) {
   let e = extras.get(path);
   if (!e) {
     const area = el('textarea', {spellcheck: 'false', autocomplete: 'off', wrap: 'off', rows: '8'});
     const remove = el('button', {type: 'button', class: 'add-file-remove', text: 'Remove'});
+    const why = el('p', {class: 'add-file-why'});
+    const note = el('p', {class: 'add-file-note', role: 'note'});
     const node = el('div', {class: 'add-box add-file-box', 'data-box': kind, 'data-path': path}, [
       el('span', {class: 'add-box-head'}, [
-        el('span', {class: 'add-box-name', text: `${kind[0].toUpperCase()}${kind.slice(1)}`}),
+        el('span', {class: 'add-box-name', text: `${kind[0].toUpperCase()}${kind.slice(1)}${kind === 'skin' ? ' (optional)' : ''}`}),
         el('span', {class: 'add-box-path mono', text: path}), remove]),
-      area]);
+      why, note, area]);
     area.setAttribute('aria-label', `${kind} box: ${path}`);
     area.addEventListener('input', soon);
     remove.addEventListener('click', () => { extras.delete(path); node.remove(); soon(); });
     $('addFiles').append(node);
-    e = {box: kind, path, area};
+    e = {box: kind, path, area, node, why, note, offer: null};
     extras.set(path, e);
   }
-  e.area.value = text;
+  if (offer) {
+    e.offer = offer.ref;
+    e.node.dataset.offered = offer.ref;
+    e.why.textContent = `For ${offer.ref}: ${offeredFrom(offer.from)}.`
+      + (kind === 'skin' ? " Without a skin lint reports L3, and the drawing shows the part's outline meanwhile." : '');
+    e.area.placeholder = kind === 'skin' ? `Paste the skin for ${offer.ref}, an SVG in millimetres.`
+      : `Paste the contract for ${offer.ref} here.`;
+  }
+  if (text != null) e.area.value = text;
+  showState(e, []);
+}
+
+// What lint said about a component or skin box: refused (a shared namespace)
+// or set aside (the library has it).
+function showState(e, problems) {
+  const {state, note} = fileState(e, problems);
+  if (state) e.node.dataset.state = state; else delete e.node.dataset.state;
+  e.note.textContent = note;
+  e.note.hidden = !note;
+}
+
+// THE PAIRS OFFERED (#1953): an empty contract box and skin box for each new
+// vendor part the parts answer or the device names, from the kit's
+// componentBoxes. An offered pair still empty is withdrawn when it is no
+// longer needed; one with text in it stays.
+let partsAnswer = null;
+let library = null;
+async function offerBoxes() {
+  try {
+    library ??= await partsLibrary();
+  } catch {
+    return;                          // no pairs offered; pasting still works
+  }
+  const files = [{box: boxOf(box.value), path: devicePath(box.value, vendors), text: box.value}];
+  const pairs = componentBoxes({answer: partsAnswer, files, library});
+  const want = new Set();
+  for (const p of pairs) {
+    for (const f of [p.contract, p.skin]) {
+      want.add(f.path);
+      setExtra({...f, text: extras.get(f.path)?.area.value ?? ''}, p);
+    }
+  }
+  for (const [path, e] of extras) {
+    if (e.offer && !want.has(path) && !e.area.value.trim()) { e.node.remove(); extras.delete(path); }
+  }
 }
 
 // A pasted reply: each file under a `### <box> box: <path>` heading goes to
@@ -188,8 +236,9 @@ async function check() {
   status('Checking…');
   delete results.dataset.checked;
   try {
+    // An empty box (an offered pair not filled yet) is not a file.
     const files = [{box: kind, path, text},
-      ...[...extras.values()].map(e => ({box: e.box, path: e.path, text: e.area.value}))];
+      ...[...extras.values()].filter(e => e.area.value.trim()).map(e => ({box: e.box, path: e.path, text: e.area.value}))];
     // The layout is expanded for showing; lintProposal expands it again for
     // itself, the kit's own way, and its findings point back at the layout.
     const x = kind === 'layout' ? await expandLayout(files) : null;
@@ -199,6 +248,8 @@ async function check() {
     if (mine !== run) return;
     showSend(r, files, x?.devices ?? []);
     render(r);
+    for (const e of extras.values()) showState(e, r.problems);
+    offerBoxes();
     // Drawn whatever lint found: a drawing shows a fault a message cannot.
     // A layout that did not expand has nothing to draw.
     if (kind === 'layout' && !x?.devices?.length) clearDrawing();
@@ -254,7 +305,8 @@ try {
 } catch {
   vendors = null;                  // the path falls back to device.yaml
 }
-mountPartsPanel({onAnswer: mountPrompts().onAnswer});
+const prompts = mountPrompts();
+mountPartsPanel({onAnswer: a => { prompts.onAnswer(a); partsAnswer = a; offerBoxes(); }});
 document.body.dataset.addReady = '';
 // Python and the tools start now, while the visitor is still with their
 // assistant; a check made before they are up waits for them inside the kit.

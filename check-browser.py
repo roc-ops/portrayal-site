@@ -4011,6 +4011,61 @@ def check_add_send(page, base):
     return bad
 
 
+@extra("add.html offers a contract and skin box per new vendor part, none for library parts, refuses a shared-namespace file and sets aside a part the library has")
+def check_add_components(page, base):
+    bad = []
+    page.on("pageerror", lambda e: bad.append(f"components: uncaught {e}"))
+    fixtures = HERE / "tests" / "add" / "fixtures"
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(f"{base}/add.html", wait_until="load")
+    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
+
+    def boxes():
+        return page.evaluate("""() => [...document.querySelectorAll('#addFiles .add-file-box')].map(b => ({
+            box: b.dataset.box, path: b.dataset.path, offered: b.dataset.offered ?? null, state: b.dataset.state ?? '',
+            why: b.querySelector('.add-file-why')?.textContent ?? '',
+            note: b.querySelector('.add-file-note')?.checkVisibility() ? b.querySelector('.add-file-note').textContent : '',
+            text: b.querySelector('textarea').value }))""")
+
+    page.fill("#partsBox", (fixtures / "parts" / "every-group.txt").read_text())
+    try:
+        page.wait_for_selector("#addFiles .add-file-box[data-offered]", state="attached", timeout=READY_MS)
+    except Exception:
+        return bad + ["components: no contract/skin pair offered for the parts list's new vendor part"]
+    got = boxes()
+    want = [["component", "acme-networks/ax-psu-150w/v1/contract.yaml", "acme-networks/ax-psu-150w@1"],
+            ["skin", "acme-networks/ax-psu-150w/v1/skins/default.svg", "acme-networks/ax-psu-150w@1"]]
+    if [[b["box"], b["path"], b["offered"]] for b in got] != want or any(b["text"] for b in got):
+        bad.append(f"components: offered {[[b['box'], b['path'], b['offered']] for b in got]}, not one empty pair {want}")
+    if not all("new in the parts list" in b["why"] for b in got):
+        bad.append(f"components: an offered box does not say why: {[b['why'] for b in got]}")
+
+    page.fill("#partsBox", (fixtures / "parts" / "all-in-library.txt").read_text())
+    try:
+        page.wait_for_function("!document.querySelector('#addFiles .add-file-box')", timeout=10000)
+    except Exception:
+        bad.append(f"components: a list with every part in the library still offers boxes: {[b['path'] for b in boxes()]}")
+
+    page.fill("#deviceBox", (fixtures / "components" / "refused-and-library.md").read_text())
+    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
+    got = {b["path"]: b for b in boxes()}
+    shared = got.get("common/psu-650w/v1/contract.yaml")
+    if not shared or shared["state"] != "refused" or not shared["note"].startswith("Refused: common/ is a shared namespace"):
+        bad.append(f"components: a common/ contract is not refused with why: {shared}")
+    have = got.get("amphenol-ns/alarm-card-307608/v1/contract.yaml")
+    if not have or have["state"] != "library" or "the library's part is used" not in have["note"]:
+        bad.append(f"components: a contract the library has is not set aside for the library's part: {have}")
+    rules = page.evaluate("""() => [...document.querySelectorAll('#addProblems .add-group')].flatMap(g =>
+        [...g.querySelectorAll('.add-problem')].map(r => [g.dataset.path, r.dataset.severity, r.querySelector('.add-rule')?.textContent]))""")
+    if ["common/psu-650w/v1/contract.yaml", "error", "shared"] not in rules:
+        bad.append(f"components: lint's 'shared' error is not listed for the refused file: {rules[:5]}")
+    if ["amphenol-ns/alarm-card-307608/v1/contract.yaml", "warning", "library-has"] not in rules:
+        bad.append(f"components: lint's 'library-has' warning is not listed: {rules[:5]}")
+    if any(b["offered"] for b in boxes()):
+        bad.append("components: a pair is offered for an all-in-library device")
+    return bad
+
+
 @extra("configuredFace snapshots swaps/fields, immune to the caller mutating them before awaiting")
 def check_configured_face_snapshot(page, base):
     bad = []

@@ -44,3 +44,11 @@ export const partsCheck = (text, options = {}) => kit.partsCheck(text, {distUrl:
 // promptTwo(answer, prompts) -> prompt 2's text, from a parts answer.
 export const loadPrompts = (options = {}) => kit.loadPrompts({bundleUrl: BUNDLE_URL, ...options});
 export const promptTwo = kit.promptTwo;
+
+// New vendor components (#1953). componentBoxes({answer, files, library}) ->
+// [{ref, from, contract, skin}]: a contract box and a skin box per new vendor
+// part (never a shared namespace, never a part the library has). partsLibrary()
+// is the library it reads, as the parts check loads it from assets/dist/.
+export const componentBoxes = kit.componentBoxes;
+export const partsLibrary = (options = {}) => kit.loadPartsLibrary({distUrl: DIST_URL, ...options});
+export const SHARED_NAMESPACES = kit.SHARED_NAMESPACES;
