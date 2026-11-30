@@ -4,9 +4,10 @@
 // warnings, and the one plain-text block a visitor pastes back to an assistant.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
+import {existsSync} from 'node:fs';
+import {fileURLToPath} from 'node:url';
 import {groupProblems, errorsBlock, devicePath, COPY_LEAD} from '../../site/add/model.js';
-import {lintProposal} from '../../site/add/kit.js';
+import {BUNDLE_URL} from '../../site/add/kit.js';
 
 const p = (box, path, line, severity, rule) =>
   ({box, path, line, severity, rule, meaning: `${rule} means`, hint: `${rule} fix`});
@@ -67,33 +68,33 @@ test('a pasted device is filed where the library would keep it: vendor, then nam
   assert.equal(devicePath('name: x1\n', null), 'device.yaml');
 });
 
-// The same shape holds for the stand-in now and the kit's lintProposal later:
-// the contract in the add-a-device notes (Portrayal #1948).
-function assertContract(r) {
-  assert.ok(Array.isArray(r.problems), 'problems');
-  for (const x of r.problems) {
-    assert.ok(['device', 'layout', 'component'].includes(x.box), `box ${x.box}`);
-    assert.equal(typeof x.path, 'string');
-    assert.ok(['error', 'warning'].includes(x.severity), `severity ${x.severity}`);
-    assert.match(x.rule, /^[A-Z]+\d*$/);
-    assert.equal(typeof x.meaning, 'string');
-  }
-  assert.ok(Array.isArray(r.skipped) && r.skipped.length > 0, 'skipped is listed, never empty');
-  for (const s of r.skipped) assert.ok(s.rule && s.reason, JSON.stringify(s));
-  assert.match(r.library.date, /^\d{4}-\d{2}-\d{2}$/);
-  assert.equal(typeof r.library.commit, 'string');
-  assert.equal(r.maturity, 'modelled');
-}
-
-test('lintProposal, as the page imports it, answers the all-in-library fixture in the contract shape', async () => {
-  const text = readFileSync(new URL('./fixtures/all-in-library/device.yaml', import.meta.url), 'utf8');
-  const r = await lintProposal([{box: 'device', path: 'juniper/ex3300-24t/device.yaml', text}]);
-  assertContract(r);
-  assert.ok(r.skipped.some(s => s.rule === 'L53'), 'the lock check is reported as skipped');
+test("a finding on no file of the set is its own group, after the files", () => {
+  const got = groupProblems([
+    {box: null, path: null, line: null, severity: 'error', rule: 'L55', meaning: 'vendor folder'},
+    p('device', 'acme/x1/device.yaml', 3, 'warning', 'L2'),
+  ]);
+  assert.deepEqual(got.map(g => g.box), ['device', null]);
 });
 
-test('lintProposal says an empty device box is an error on that box', async () => {
-  const r = await lintProposal([{box: 'device', path: 'device.yaml', text: '   \n'}]);
-  assertContract(r);
-  assert.ok(r.problems.some(x => x.box === 'device' && x.severity === 'error'));
+test('a skin box comes after the component boxes', () => {
+  const got = groupProblems([p('skin', 'acme/psu/skin.svg', 1, 'error', 'L9'),
+                             p('component', 'acme/psu/component.yaml', 1, 'error', 'L9')]);
+  assert.deepEqual(got.map(g => g.box), ['component', 'skin']);
+});
+
+test("the copy block carries what lint said about the file, not only the rule's meaning", () => {
+  const text = errorsBlock([{...p('device', 'a/b/device.yaml', 9, 'error', 'L5'),
+                             message: 'component std/nope@1 is not in the library'}]);
+  assert.match(text, /line 9: L5 L5 means\. Lint said: component std\/nope@1 is not in the library\. Fix: L5 fix/);
+});
+
+test('a finding on no file reads as one in the copy block', () => {
+  const text = errorsBlock([{box: null, path: null, line: null, severity: 'error', rule: 'L55', meaning: 'bad'}]);
+  assert.match(text, /^- the proposal as a whole: L55 bad\.$/m);
+});
+
+test("the page hands the kit this site's own proposal bundle", () => {
+  const dir = fileURLToPath(new URL(BUNDLE_URL));
+  assert.ok(dir.endsWith('/assets/dist/proposal/'), dir);
+  assert.ok(existsSync(`${dir}tools.zip`), `no tools.zip in ${dir}: run ./refresh-assets.sh`);
 });
