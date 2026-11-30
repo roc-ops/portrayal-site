@@ -3844,6 +3844,99 @@ def check_add_drawn(page, base):
     return bad
 
 
+@extra("add.html's two prompts: prompt 1 copies as the build wrote it, prompt 2 follows the parts answer (STOP when blocked), and a pasted reply fills its boxes")
+def check_add_prompts(page, base):
+    bad = []
+    page.on("pageerror", lambda e: bad.append(f"prompts: uncaught {e}"))
+    fixtures = HERE / "tests" / "add" / "fixtures"
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(f"{base}/add.html", wait_until="load")
+    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
+    page.wait_for_selector("#prompt1[data-ready]", state="attached", timeout=READY_MS)
+    if page.is_visible("#prompt2"):
+        bad.append("prompts: prompt 2 shows before a parts list is pasted")
+
+    def copied(button, note):
+        page.evaluate("navigator.clipboard.writeText('')")
+        page.click(button)
+        try:
+            page.wait_for_function(f"document.getElementById('{note}').textContent.startsWith('Copied')", timeout=5000)
+        except Exception:
+            return None
+        return page.evaluate("navigator.clipboard.readText()")
+
+    one = (HERE / "assets" / "dist" / "proposal" / "prompt-1.txt").read_text()
+    clip = copied("#prompt1Copy", "prompt1Note")
+    if clip is None or clip.strip() != one.strip():
+        bad.append(f"prompts: 'Copy prompt 1' did not copy prompt-1.txt: {(clip or '')[:80]!r}")
+    if len(one) >= 8000:
+        bad.append(f"prompts: prompt 1 is {len(one)} characters, not under 8,000")
+
+    def parts(name):
+        page.fill("#partsBox", (fixtures / "parts" / name).read_text())
+        page.wait_for_selector("#partsResults[data-checked]", state="attached", timeout=READY_MS)
+        page.wait_for_selector("#prompt2[data-ready]", state="attached", timeout=READY_MS)
+        return page.evaluate("""() => ({
+            stop: document.getElementById('prompt2').hasAttribute('data-stop'),
+            note: document.getElementById('prompt2Stop').checkVisibility() ? document.getElementById('prompt2Stop').textContent : '',
+            button: document.getElementById('prompt2Copy').textContent,
+            text: document.getElementById('prompt2Text').textContent,
+            refs: [...document.querySelectorAll('#partsLines .parts-pick')].map(n => n.textContent) })""")
+
+    got = parts("every-group.txt")
+    if not got["stop"] or not got["note"].startswith("STOP:") or "STOP" not in got["button"]:
+        bad.append(f"prompts: a blocked answer does not put prompt 2 in its STOP state: {got['note'][:60]!r} {got['button']!r}")
+    clip = copied("#prompt2Copy", "prompt2Note")
+    if clip != got["text"] or not clip.startswith("Now write the files"):
+        bad.append(f"prompts: 'Copy prompt 2' did not copy prompt 2: {(clip or '')[:80]!r}")
+    if len(got["text"]) >= 8000:
+        bad.append(f"prompts: prompt 2 is {len(got['text'])} characters, not under 8,000")
+    for ref in got["refs"]:
+        if ref not in got["text"]:
+            bad.append(f"prompts: prompt 2 leaves out {ref}, a pick the answer lists")
+    if not re.search(r"^### (device|layout) box: \S+", got["text"], re.M):
+        bad.append("prompts: prompt 2 names no device or layout box heading")
+
+    got = parts("all-in-library.txt")
+    if got["stop"] or got["note"] or got["button"] != "Copy prompt 2":
+        bad.append(f"prompts: a clear answer shows prompt 2's STOP state: {got['note'][:60]!r} {got['button']!r}")
+
+    page.fill("#deviceBox", (fixtures / "reply" / "reply.md").read_text())
+    try:
+        page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
+    except Exception:
+        return bad + [f"prompts: no results after pasting a reply: {page.text_content('#addStatus')!r}"]
+    state = page.evaluate("""() => ({
+        device: document.getElementById('deviceBox').value,
+        files: [...document.querySelectorAll('#addFiles .add-file-box')].map(b => [b.dataset.box, b.dataset.path, b.querySelector('textarea').value.slice(0, 40)]),
+        rows: [...document.querySelectorAll('#addProblems .add-group')].flatMap(g => [...g.querySelectorAll('.add-problem')].map(r =>
+          [g.dataset.box, r.dataset.severity, r.querySelector('.add-rule')?.textContent, r.querySelector('.add-message')?.textContent ?? ''])) })""")
+    if not state["device"].startswith("# A TEST FIXTURE") or "###" in state["device"] or "```" in state["device"]:
+        bad.append(f"prompts: the device box does not hold the reply's device.yaml alone: {state['device'][:80]!r}")
+    want = [["component", "example/psu-650w/v1/contract.yaml"], ["skin", "example/psu-650w/v1/skins/default.svg"]]
+    if [f[:2] for f in state["files"]] != want:
+        bad.append(f"prompts: the reply's other files are in {[f[:2] for f in state['files']]}, not {want}")
+    if any(r[1] == "error" and "psu-650w" in r[3] for r in state["rows"]):
+        bad.append(f"prompts: lint did not read the reply's component box: {[r for r in state['rows'] if 'psu-650w' in r[3]][:2]}")
+
+    state_rows = page.evaluate("""() => [...document.querySelectorAll('#addProblems .add-group')].flatMap(g =>
+        [...g.querySelectorAll('.add-problem')].map(r => [g.dataset.box, g.dataset.path, r.dataset.severity, r.querySelector('.add-rule')?.textContent]))""")
+    page.click("#addFiles .add-file-box[data-box='skin'] .add-file-remove")
+    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
+    rows = page.evaluate("""() => [...document.querySelectorAll('#addProblems .add-group')].flatMap(g =>
+        [...g.querySelectorAll('.add-problem')].map(r => [g.dataset.box, g.dataset.path, r.dataset.severity, r.querySelector('.add-rule')?.textContent]))""")
+    # The rule is the kit's to name: 'no-skin' (a warning) up to Portrayal
+    # 8ed51534f, lint's own L3 (an error) from 517784bac on. Either way the
+    # contract's box is told its skin is missing, which is what shows the
+    # skin box was in the file set and is not any more.
+    if not any(r[0] == "component" and r[1] == "example/psu-650w/v1/contract.yaml" and r[3] in ("L3", "no-skin") for r in rows):
+        bad.append(f"prompts: removing the skin box did not tell the contract its skin is missing: {rows[:4]}")
+    if any(r[0] == "component" and r[3] in ("L3", "no-skin") for r in state_rows):
+        bad.append("prompts: the contract was told its skin is missing while the skin box was there")
+    return bad
+
+
 @extra("configuredFace snapshots swaps/fields, immune to the caller mutating them before awaiting")
 def check_configured_face_snapshot(page, base):
     bad = []

@@ -63,6 +63,7 @@ export function mountPartsPanel({onAnswer} = {}) {
       if (mine === run) {
         results.hidden = true;
         status(`The parts check could not run: ${e?.message ?? e}`);
+        onAnswer?.(null);
       }
     }
   }

@@ -38,3 +38,9 @@ export const DIST_URL = new URL('../../assets/dist/', import.meta.url).href;
 // partsCheck(text, options) -> the parts answer (format 1). Plain JavaScript,
 // no Python: it needs no warmUp.
 export const partsCheck = (text, options = {}) => kit.partsCheck(text, {distUrl: DIST_URL, ...options});
+
+// The two prompts (#1952). loadPrompts() -> {format, library, one, two}: the
+// build's prompts.json from this site's proposal bundle (prompt 1 is `one`).
+// promptTwo(answer, prompts) -> prompt 2's text, from a parts answer.
+export const loadPrompts = (options = {}) => kit.loadPrompts({bundleUrl: BUNDLE_URL, ...options});
+export const promptTwo = kit.promptTwo;

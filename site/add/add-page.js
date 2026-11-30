@@ -8,6 +8,8 @@ import {groupProblems, errorsBlock, devicePath, boxOf, expandedMarks} from './mo
 import {ruleHref} from '../lintcodes.js';
 import {mountPartsPanel} from './parts-panel.js';
 import {drawProposal, clearDrawing} from './drawn-panel.js';
+import {mountPrompts} from './prompts-panel.js';
+import {splitReply} from './reply.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, attrs = {}, kids = []) => {
@@ -24,6 +26,7 @@ const el = (tag, attrs = {}, kids = []) => {
 const box = $('deviceBox'), drop = $('deviceDrop'), results = $('addResults');
 const status = t => { $('addStatus').textContent = t; };
 let vendors = null;
+let lastDevice = '';     // the device box's text before a reply was pasted over it
 let errors = '';
 let run = 0;
 let timer = 0;
@@ -94,8 +97,46 @@ function showExpanded(x) {
     el('li', {id: `expanded-L${i + 1}`, 'data-line': String(i + 1)}, [el('code', {text: t || ' '})])));
 }
 
+// THE OTHER FILES A REPLY CARRIES (#1952): a box per component contract and
+// skin, filed under the path its heading names, in the file set lint and the
+// drawing read. A reply pasted again replaces the files it names.
+const extras = new Map();          // path -> {box, path, area}
+
+function setExtra({box: kind, path, text}) {
+  let e = extras.get(path);
+  if (!e) {
+    const area = el('textarea', {spellcheck: 'false', autocomplete: 'off', wrap: 'off', rows: '8'});
+    const remove = el('button', {type: 'button', class: 'add-file-remove', text: 'Remove'});
+    const node = el('div', {class: 'add-box add-file-box', 'data-box': kind, 'data-path': path}, [
+      el('span', {class: 'add-box-head'}, [
+        el('span', {class: 'add-box-name', text: `${kind[0].toUpperCase()}${kind.slice(1)}`}),
+        el('span', {class: 'add-box-path mono', text: path}), remove]),
+      area]);
+    area.setAttribute('aria-label', `${kind} box: ${path}`);
+    area.addEventListener('input', soon);
+    remove.addEventListener('click', () => { extras.delete(path); node.remove(); soon(); });
+    $('addFiles').append(node);
+    e = {box: kind, path, area};
+    extras.set(path, e);
+  }
+  e.area.value = text;
+}
+
+// A pasted reply: each file under a `### <box> box: <path>` heading goes to
+// its box. The device or layout file takes the device box; with none, the box
+// keeps what it had. false when the text is not a reply.
+function takeReply() {
+  const files = splitReply(box.value);
+  if (!files) return false;
+  const main = files.find(f => f.box === 'device' || f.box === 'layout');
+  box.value = main ? main.text : lastDevice;
+  for (const f of files) if (f !== main) setExtra(f);
+  return true;
+}
+
 async function check() {
   const text = box.value;
+  lastDevice = text;
   const path = devicePath(text, vendors);
   const kind = boxOf(text);
   $('devicePath').textContent = path;
@@ -112,7 +153,8 @@ async function check() {
   status('Checking…');
   delete results.dataset.checked;
   try {
-    const files = [{box: kind, path, text}];
+    const files = [{box: kind, path, text},
+      ...[...extras.values()].map(e => ({box: e.box, path: e.path, text: e.area.value}))];
     // The layout is expanded for showing; lintProposal expands it again for
     // itself, the kit's own way, and its findings point back at the layout.
     const x = kind === 'layout' ? await expandLayout(files) : null;
@@ -142,11 +184,12 @@ const soon = () => {
   clearTimeout(timer);
   timer = setTimeout(check, 250);
 };
-box.addEventListener('input', soon);
+box.addEventListener('input', () => { takeReply(); soon(); });
 
 async function takeFile(file) {
   if (!file) return;
   box.value = await file.text();
+  takeReply();
   check();
 }
 $('deviceFile').addEventListener('change', e => takeFile(e.target.files?.[0]));
@@ -175,7 +218,7 @@ try {
 } catch {
   vendors = null;                  // the path falls back to device.yaml
 }
-mountPartsPanel();
+mountPartsPanel({onAnswer: mountPrompts().onAnswer});
 document.body.dataset.addReady = '';
 // Python and the tools start now, while the visitor is still with their
 // assistant; a check made before they are up waits for them inside the kit.

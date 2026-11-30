@@ -86,22 +86,36 @@
           Check a device your assistant wrote.
         </h1>
         <p class="sub">
-          First paste the parts list your chat assistant wrote: the page says
-          which parts the library already has, which are new, and whether
-          anything stops the device. Then paste the <code class="sc-code">device.yaml</code>
-          (or the <code class="sc-code">layout.yaml</code> it is written as), or drop the file, and the page checks it with the library's own lint,
-          in your browser, and draws it. Nothing is sent anywhere. Errors come first; copy
-          them back to the assistant, paste the file it sends again, and repeat
-          until nothing is left to fix.
+          Give your chat assistant prompt 1 and paste the parts list it writes:
+          the page says which parts the library already has, which are new,
+          and whether anything stops the device. Give it prompt 2, written from
+          that answer, and paste its whole reply: the page puts each file in its
+          box, checks the proposal with the library's own lint and draws it, in
+          your browser. Nothing is sent anywhere. Errors come first; copy them
+          back to the assistant, paste what it sends again, and repeat until
+          nothing is left to fix.
         </p>
       </div>
 
       <div class="show add-shell">
+        <section class="prompt-step" id="prompt1" aria-labelledby="prompt1Head">
+          <div class="add-box-head">
+            <h2 class="add-box-name" id="prompt1Head">Prompt 1</h2>
+            <span class="add-box-path mono">step 1: give it to your assistant, with the device's photos or datasheet</span>
+          </div>
+          <p class="prompt-lead">Any chat assistant will do. It answers with a parts list; paste that below.</p>
+          <div class="add-actions">
+            <button type="button" class="add-copy" id="prompt1Copy" disabled>Copy prompt 1</button>
+            <span class="add-copy-note mono" id="prompt1Note" aria-live="polite">Loading prompt 1…</span>
+          </div>
+          <details class="prompt-read"><summary>Read prompt 1</summary><pre class="prompt-text mono" id="prompt1Text"></pre></details>
+        </section>
+
         <section class="parts-panel" aria-labelledby="partsHead">
           <label class="add-box" for="partsBox">
             <span class="add-box-head">
               <span class="add-box-name" id="partsHead">Parts list</span>
-              <span class="add-box-path mono">step 1: what the device is made of</span>
+              <span class="add-box-path mono">step 2: the assistant's answer to prompt 1</span>
             </span>
             <textarea id="partsBox" spellcheck="false" autocomplete="off" wrap="off" rows="8"
               placeholder="Paste the parts list your assistant wrote: a vendor: line, a model: line, then one - port: or - part: line each."></textarea>
@@ -113,6 +127,21 @@
             <ul class="parts-flags" id="partsFlags"></ul>
             <ol class="parts-lines" id="partsLines"></ol>
           </div>
+          <section class="prompt-step" id="prompt2" aria-labelledby="prompt2Head" hidden>
+            <div class="add-box-head">
+              <h2 class="add-box-name" id="prompt2Head">Prompt 2</h2>
+              <span class="add-box-path mono">step 3: written from the answer above, for the same chat</span>
+            </div>
+            <p class="parts-stop" id="prompt2Stop" role="alert" hidden></p>
+            <p class="prompt-lead">It gives the assistant the exact parts to use and the rules for
+              writing the files. It replies with each file under a heading naming its box; paste the
+              whole reply into the device box below.</p>
+            <div class="add-actions">
+              <button type="button" class="add-copy" id="prompt2Copy">Copy prompt 2</button>
+              <span class="add-copy-note mono" id="prompt2Note" aria-live="polite"></span>
+            </div>
+            <details class="prompt-read"><summary>Read prompt 2</summary><pre class="prompt-text mono" id="prompt2Text"></pre></details>
+          </section>
         </section>
 
         <div class="add-pair" id="addPair">
@@ -122,7 +151,7 @@
               <span class="add-box-path mono" id="devicePath">device.yaml</span>
             </span>
             <textarea id="deviceBox" spellcheck="false" autocomplete="off" wrap="off" rows="14"
-              placeholder="Paste device.yaml or layout.yaml here, or drop the file on this box."></textarea>
+              placeholder="Paste the assistant's whole reply here (each file under its ### box heading), or a device.yaml or layout.yaml, or drop the file on this box."></textarea>
           </label>
           <section class="add-box add-expanded" id="addExpanded" aria-labelledby="addExpandedHead" hidden>
             <span class="add-box-head">
@@ -136,6 +165,7 @@
             <ol class="add-source mono" id="addExpandedText"></ol>
           </section>
         </div>
+        <div class="add-files" id="addFiles"></div>
         <p class="add-pick">
           <label class="add-file">or choose a file <input id="deviceFile" type="file" accept=".yaml,.yml,text/yaml,text/plain"></label>
         </p>
