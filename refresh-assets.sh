@@ -241,6 +241,16 @@ cp "$SRC"/dist/cable-types.json "$HERE/assets/dist/"
 # with no rules; check-contract.py then checks it is not empty and that every
 # code the schema page links has an entry.
 cp "$SRC"/dist/lint-rules.json "$HERE/assets/dist/"
+# THE ADD A DEVICE PAGE (/add, Portrayal #1946) runs the library's own tools in
+# the visitor's browser. kit/proposal.js (vendored with every kit module above)
+# loads them from dist/proposal/: the Python tools and schemas (tools.zip), the
+# library's index (library.json) and one JSON per component, fetched as a
+# proposal names them. standards.json is the standards registry the parts check
+# (#1951) reads. Bare copies, so a build without them stops the refresh rather
+# than shipping a page that cannot check anything; check-contract.py checks the
+# bundle has its three parts.
+cp "$SRC"/dist/standards.json "$HERE/assets/dist/"
+cp -R "$SRC"/dist/proposal "$HERE/assets/dist/proposal"
 # Published as of the kit split, when the exporter stopped needing a checkout.
 # vendors.json carries the alias and lineage registry - who owns a brand now,
 # which is what stops an ArcOS box being filed under the metal it runs on.
@@ -588,7 +598,9 @@ for f in "$KIT"/*.js "$KIT"/rack/*.js; do
     *) m=$(basename "$f") ;;
   esac
   v="$HERE/vendor/$m"
-  if [ ! -s "$v" ] || ! grep -q '^export' "$v"; then
+  # A worker (proposal-worker.js) exports nothing: it is started by URL and
+  # answers messages, so it is held to self.onmessage instead.
+  if [ ! -s "$v" ] || ! grep -q -e '^export' -e '^self\.onmessage' "$v"; then
     echo "  MISSING or empty: vendor/$m" >&2
     missing=1
   fi
