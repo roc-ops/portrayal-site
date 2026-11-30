@@ -41,6 +41,7 @@
 .add-meaning { color: var(--pt-ink); overflow-wrap: anywhere; }
 .add-message { grid-column: 4; font-size: 0.78rem; color: var(--pt-ink-muted); overflow-wrap: anywhere; }
 .add-hint { grid-column: 4; font-size: 0.85rem; color: var(--pt-ink-muted); overflow-wrap: anywhere; }
+.add-became { grid-column: 4; }
 .add-clean { margin: 0; color: var(--pt-good); }
 .add-skipped h2 { font-size: 0.95rem; margin: 0 0 0.25rem; }
 .add-skipped p { margin: 0 0 0.4rem; font-size: 0.85rem; color: var(--pt-ink-muted); }
@@ -48,7 +49,7 @@
 @media (max-width: 640px) {
   .add-problem { grid-template-columns: max-content max-content minmax(0, 1fr); }
   .add-line { grid-column: 1 / -1; }
-  .add-meaning, .add-message, .add-hint { grid-column: 1 / -1; }
+  .add-meaning, .add-message, .add-hint, .add-became { grid-column: 1 / -1; }
 }
 
 /* The parts panel (#1951). */
@@ -84,3 +85,24 @@
   .parts-line { grid-template-columns: max-content minmax(0, 1fr); }
   .parts-text, .parts-advice, .parts-picks, .parts-reason { grid-column: 1 / -1; }
 }
+
+/* A layout in the device box (#1950): the device.yaml it became, beside it. */
+.add-pair { display: grid; gap: 0.75rem; min-width: 0; }
+.add-pair > * { min-width: 0; }
+@media (min-width: 900px) { .add-pair[data-layout] { grid-template-columns: 1fr 1fr; align-items: start; } }
+.add-expanded { border-style: solid; border-color: var(--pt-line-soft); }
+.add-expanded-note { margin: 0; font-size: 0.8rem; color: var(--pt-ink-muted); }
+.add-expanded-notes { margin: 0; padding-left: 1.1rem; font-size: 0.78rem; color: var(--pt-ink-muted); }
+.add-expanded-notes:empty { display: none; }
+.add-source {
+  margin: 0; padding: 0.4rem 0; list-style: none; max-height: 22.5rem; overflow: auto;
+  font-size: 0.75rem; line-height: 1.45; background: var(--pt-surface-2);
+  border: 1px solid var(--pt-line-soft); border-radius: var(--pt-radius-sm);
+}
+.add-source li { display: grid; grid-template-columns: 3.2em max-content; gap: 0.6rem; padding: 0 0.6rem 0 0; border-left: 2px solid transparent; }
+.add-source li::before { content: attr(data-line); text-align: right; color: var(--pt-ink-faint); user-select: none; }
+.add-source code { white-space: pre; color: var(--pt-ink); }
+.add-source li[data-mark="warning"] { border-left-color: var(--pt-brass); background: var(--pt-brass-wash); }
+.add-source li[data-mark="error"] { border-left-color: var(--pt-warn); background: var(--pt-brass-wash); }
+.add-source li:target { outline: 1px solid var(--pt-brass); outline-offset: -1px; }
+.add-became { font-size: 0.75rem; color: var(--pt-brass); justify-self: start; }

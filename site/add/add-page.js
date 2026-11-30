@@ -3,8 +3,8 @@
 // nothing itself; site/add/kit.js is the one door to the kit, and
 // site/add/model.js lays the results out (by box and line, errors first) and
 // writes the block a visitor pastes back to their assistant.
-import {lintProposal, warmUp} from './kit.js';
-import {groupProblems, errorsBlock, devicePath} from './model.js';
+import {lintProposal, expandLayout, warmUp} from './kit.js';
+import {groupProblems, errorsBlock, devicePath, boxOf, expandedMarks} from './model.js';
 import {ruleHref} from '../lintcodes.js';
 import {mountPartsPanel} from './parts-panel.js';
 
@@ -47,9 +47,18 @@ function render(r) {
       el('span', {class: 'add-meaning', text: x.meaning}),
       x.message ? el('span', {class: 'add-message mono', text: x.message}) : null,
       x.hint ? el('span', {class: 'add-hint', text: `Fix: ${x.hint}`}) : null,
+      Number.isFinite(x.expanded?.line) && $('addExpandedText').childElementCount
+        ? el('a', {class: 'add-became mono', href: `#expanded-L${x.expanded.line}`, text: `device.yaml line ${x.expanded.line}`})
+        : null,
     ]))),
   ])));
   if (!groups.length) list.replaceChildren(el('p', {class: 'add-clean', text: 'No problems found in the rules checked here.'}));
+
+  const marks = expandedMarks(r.problems);
+  for (const li of $('addExpandedText').children) {
+    const m = marks.get(Number(li.dataset.line));
+    if (m) li.dataset.mark = m; else delete li.dataset.mark;
+  }
 
   $('addSkipped').querySelector('ul').replaceChildren(...(r.skipped ?? []).map(s =>
     el('li', {'data-rule': s.rule}, [ruleNode(s.rule), ` ${s.reason}`])));
@@ -67,12 +76,32 @@ function render(r) {
   results.dataset.checked = '';
 }
 
+// A layout (#1950) is shown beside the device.yaml it became; anything else
+// hides that panel. `x` is expandLayout's answer, or null.
+function showExpanded(x) {
+  const d = x?.devices?.[0];
+  $('addPair').toggleAttribute('data-layout', !!d);
+  $('addExpanded').hidden = !d;
+  if (!d) {
+    $('addExpandedText').replaceChildren();
+    return;
+  }
+  $('addExpandedPath').textContent = d.path;
+  $('addExpandedNotes').replaceChildren(...(d.notes ?? []).map(n => el('li', {text: n})));
+  const lines = d.text.replace(/\n$/, '').split('\n');
+  $('addExpandedText').replaceChildren(...lines.map((t, i) =>
+    el('li', {id: `expanded-L${i + 1}`, 'data-line': String(i + 1)}, [el('code', {text: t || ' '})])));
+}
+
 async function check() {
   const text = box.value;
   const path = devicePath(text, vendors);
+  const kind = boxOf(text);
   $('devicePath').textContent = path;
+  $('deviceBoxName').textContent = kind === 'layout' ? 'Layout' : 'Device';
   const mine = ++run;
   if (!text.trim()) {
+    showExpanded(null);
     results.hidden = true;
     delete results.dataset.checked;
     status('Waiting for a device.yaml.');
@@ -81,12 +110,19 @@ async function check() {
   status('Checking…');
   delete results.dataset.checked;
   try {
-    const r = await lintProposal([{box: 'device', path, text}]);
+    const files = [{box: kind, path, text}];
+    // The layout is expanded for showing; lintProposal expands it again for
+    // itself, the kit's own way, and its findings point back at the layout.
+    const x = kind === 'layout' ? await expandLayout(files) : null;
+    if (mine !== run) return;
+    showExpanded(x);
+    const r = await lintProposal(files);
     if (mine === run) render(r);
   } catch (e) {
     if (mine === run) {
       results.hidden = true;
       delete results.dataset.checked;
+      showExpanded(null);
       status(`The check could not run: ${e?.message ?? e}`);
     }
   }

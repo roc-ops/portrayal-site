@@ -82,8 +82,8 @@
         <p class="sub">
           First paste the parts list your chat assistant wrote: the page says
           which parts the library already has, which are new, and whether
-          anything stops the device. Then paste the <code class="sc-code">device.yaml</code>,
-          or drop the file, and the page checks it with the library's own lint,
+          anything stops the device. Then paste the <code class="sc-code">device.yaml</code>
+          (or the <code class="sc-code">layout.yaml</code> it is written as), or drop the file, and the page checks it with the library's own lint,
           in your browser. Nothing is sent anywhere. Errors come first; copy
           them back to the assistant, paste the file it sends again, and repeat
           until nothing is left to fix.
@@ -109,14 +109,27 @@
           </div>
         </section>
 
-        <label class="add-box" id="deviceDrop" for="deviceBox">
-          <span class="add-box-head">
-            <span class="add-box-name">Device</span>
-            <span class="add-box-path mono" id="devicePath">device.yaml</span>
-          </span>
-          <textarea id="deviceBox" spellcheck="false" autocomplete="off" wrap="off" rows="14"
-            placeholder="Paste device.yaml here, or drop the file on this box."></textarea>
-        </label>
+        <div class="add-pair" id="addPair">
+          <label class="add-box" id="deviceDrop" for="deviceBox">
+            <span class="add-box-head">
+              <span class="add-box-name" id="deviceBoxName">Device</span>
+              <span class="add-box-path mono" id="devicePath">device.yaml</span>
+            </span>
+            <textarea id="deviceBox" spellcheck="false" autocomplete="off" wrap="off" rows="14"
+              placeholder="Paste device.yaml or layout.yaml here, or drop the file on this box."></textarea>
+          </label>
+          <section class="add-box add-expanded" id="addExpanded" aria-labelledby="addExpandedHead" hidden>
+            <span class="add-box-head">
+              <span class="add-box-name" id="addExpandedHead">The device.yaml it became</span>
+              <span class="add-box-path mono" id="addExpandedPath"></span>
+            </span>
+            <p class="add-expanded-note">Your layout, expanded by the library's own
+              <code class="sc-code">expand.py</code>. Lint checks this file; each
+              finding on it is shown against the layout line that made it.</p>
+            <ul class="add-expanded-notes" id="addExpandedNotes"></ul>
+            <ol class="add-source mono" id="addExpandedText"></ol>
+          </section>
+        </div>
         <p class="add-pick">
           <label class="add-file">or choose a file <input id="deviceFile" type="file" accept=".yaml,.yml,text/yaml,text/plain"></label>
         </p>

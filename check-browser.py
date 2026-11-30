@@ -3632,6 +3632,112 @@ def check_add_parts(page, base):
     return bad
 
 
+@extra("add.html takes a layout.yaml in the device box: shows the device.yaml it became beside it, and points findings back at the layout")
+def check_add_layout(page, base):
+    bad = []
+    page.on("pageerror", lambda e: bad.append(f"layout: uncaught {e}"))
+    fixtures = HERE / "tests" / "add" / "fixtures"
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(f"{base}/add.html", wait_until="load")
+    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
+    if page.is_visible("#addExpanded"):
+        bad.append("layout: an expanded device.yaml shows before anything is pasted")
+
+    def paste(path):
+        page.fill("#deviceBox", (fixtures / path).read_text())
+        try:
+            page.wait_for_selector("#addResults[data-checked]", timeout=READY_MS)
+        except Exception:
+            return f"layout: no results after pasting {path}: {page.text_content('#addStatus')!r}"
+        return None
+
+    def shown():
+        return page.evaluate("""() => {
+            const vis = id => !!document.getElementById(id)?.checkVisibility();
+            const r = id => document.getElementById(id)?.getBoundingClientRect();
+            const box = r('deviceDrop'), exp = r('addExpanded');
+            return {
+              name: document.getElementById('deviceBoxName')?.textContent ?? '',
+              path: document.getElementById('devicePath')?.textContent ?? '',
+              expanded: vis('addExpanded'),
+              beside: !!(box && exp && exp.left >= box.right - 1 && exp.top < box.bottom && box.top < exp.bottom),
+              expandedPath: document.getElementById('addExpandedPath')?.textContent ?? '',
+              ports: [...document.querySelectorAll('#addExpandedText li')].filter(li => /ref: common\/rj45-ganged-eth@1, id: port-\\d+/.test(li.textContent)).length,
+              marks: Object.fromEntries([...document.querySelectorAll('#addExpandedText li[data-mark]')].map(li => [li.dataset.line, li.dataset.mark])),
+              groups: [...document.querySelectorAll('#addProblems .add-group')].map(g => ({
+                box: g.dataset.box, path: g.dataset.path,
+                rows: [...g.querySelectorAll('.add-problem')].map(row => ({
+                  sev: row.dataset.severity, rule: row.querySelector('.add-rule')?.textContent,
+                  line: row.querySelector('.add-line')?.textContent,
+                  became: row.querySelector('.add-became')?.textContent ?? null,
+                  href: row.querySelector('.add-became')?.getAttribute('href') ?? null })) })),
+            };
+        }""")
+
+    lp, dp = "example/layout-switch/layout.yaml", "example/layout-switch/device.yaml"
+    miss = paste("layout/layout.yaml")
+    if miss:
+        return bad + [miss]
+    got = shown()
+    if got["name"] != "Layout" or got["path"] != lp:
+        bad.append(f"layout: the device box reads {got['name']!r} {got['path']!r}, not Layout {lp}")
+    if not got["expanded"]:
+        return bad + ["layout: no expanded device.yaml shown for a layout that expands"]
+    if not got["beside"]:
+        bad.append("layout: the expanded device.yaml is not beside the layout at 1280 px")
+    if got["expandedPath"] != dp:
+        bad.append(f"layout: the expanded file is {got['expandedPath']!r}, not {dp}")
+    if got["ports"] != 24:
+        bad.append(f"layout: the expanded device.yaml places {got['ports']} ports from the 24-jack block")
+    rows = [r for g in got["groups"] for r in g["rows"]]
+    if any(r["sev"] == "error" for r in rows):
+        bad.append(f"layout: the clean layout fixture has errors: {[r for r in rows if r['sev'] == 'error'][:3]}")
+    l39 = [r for g in got["groups"] if g["box"] == "layout" and g["path"] == lp for r in g["rows"]
+           if r["rule"] == "L39" and r["line"] == "line 126"]
+    if not l39 or l39[0]["became"] != "device.yaml line 150" or l39[0]["href"] != "#expanded-L150":
+        bad.append(f"layout: the L39 warning at layout line 126 does not point at device.yaml line 150: {l39[:1]}")
+    if got["marks"].get("150") != "warning":
+        bad.append(f"layout: expanded line 150 is not marked a warning: {got['marks']}")
+
+    miss = paste("layout/bad-ref.yaml")
+    if miss:
+        return bad + [miss]
+    got = shown()
+    l5 = [r for g in got["groups"] if g["box"] == "layout" for r in g["rows"] if r["rule"] == "L5" and r["sev"] == "error"]
+    if len(l5) != 24 or l5[0]["line"] != "line 111" or l5[0]["became"] != "device.yaml line 101":
+        bad.append(f"layout: the bad ref is not 24 L5 errors at layout line 111, the first at device.yaml line 101: {l5[:2]}")
+    if got["marks"].get("101") != "error":
+        bad.append(f"layout: expanded line 101 is not marked an error: {dict(list(got['marks'].items())[:4])}")
+    page.click("#addCopy")
+    try:
+        page.wait_for_function("document.getElementById('addCopyNote').textContent.startsWith('Copied')", timeout=5000)
+        clip = page.evaluate("navigator.clipboard.readText()")
+    except Exception:
+        clip = ""
+    want = f"layout box, {lp}, line 111: L5"
+    if want not in clip or "In the device.yaml it became: line 101." not in clip:
+        bad.append(f"layout: the copied errors do not name {want!r} and the device.yaml line: {clip[:240]!r}")
+
+    miss = paste("layout/no-ref.yaml")
+    if miss:
+        return bad + [miss]
+    got = shown()
+    if got["expanded"]:
+        bad.append("layout: an expanded device.yaml still shows for a layout that did not expand")
+    ex = [r for g in got["groups"] if g["box"] == "layout" and g["path"] == lp for r in g["rows"] if r["rule"] == "expand"]
+    if not ex or ex[0]["sev"] != "error" or ex[0]["line"] != "line 111":
+        bad.append(f"layout: the expand error is not on the layout box at line 111: {got['groups'][:2]}")
+
+    miss = paste("all-in-library/device.yaml")
+    if miss:
+        return bad + [miss]
+    got = shown()
+    if got["expanded"] or got["name"] != "Device" or not got["path"].endswith("/device.yaml"):
+        bad.append(f"layout: a device.yaml after a layout still reads as one: {got['name']!r} {got['path']!r} expanded={got['expanded']}")
+    return bad
+
+
 @extra("configuredFace snapshots swaps/fields, immune to the caller mutating them before awaiting")
 def check_configured_face_snapshot(page, base):
     bad = []

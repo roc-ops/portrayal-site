@@ -98,3 +98,11 @@ test("the page hands the kit this site's own proposal bundle", () => {
   assert.ok(dir.endsWith('/assets/dist/proposal/'), dir);
   assert.ok(existsSync(`${dir}tools.zip`), `no tools.zip in ${dir}: run ./refresh-assets.sh`);
 });
+
+test('in one box, a file with errors comes before a file with only warnings, whatever their paths', () => {
+  const got = groupProblems([
+    p('layout', 'devices/example', null, 'warning', 'L55'),
+    p('layout', 'example/layout-switch/layout.yaml', 111, 'error', 'L5'),
+  ]);
+  assert.deepEqual(got.map(g => g.path), ['example/layout-switch/layout.yaml', 'devices/example']);
+});

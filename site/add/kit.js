@@ -20,6 +20,11 @@ export const warmUp = (options = {}) => kit.warmUp(withBundle(options));
 // lintProposal(files, options) -> {problems, skipped, library, maturity}.
 export const lintProposal = (files, options = {}) => kit.lintProposal(files, withBundle(options));
 
+// expandLayout(files, options) -> {devices, problems, library} (#1950): the
+// device.yaml a pasted layout.yaml becomes, by the library's own expand.py.
+// lintProposal expands a layout box itself; this is for showing the result.
+export const expandLayout = (files, options = {}) => kit.expandLayout(files, withBundle(options));
+
 // The parts check (#1951) reads components.json, vendors.json and
 // standards.json from the build's dist folder, which here is assets/dist/.
 export const DIST_URL = new URL('../../assets/dist/', import.meta.url).href;

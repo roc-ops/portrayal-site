@@ -12,8 +12,9 @@ const boxRank = b => (b == null ? BOX_ORDER.length + 1 : BOX_ORDER.includes(b) ?
 const sevRank = s => (s === 'error' ? 0 : 1);
 const lineOf = x => (Number.isFinite(x.line) ? x.line : 0);
 
-// [{box, path, problems}] in box order (device, layout, component), then path;
-// in each, errors before warnings, each by line.
+// [{box, path, problems}] in box order (device, layout, component); in a box,
+// files with errors before files with only warnings, then by path; in each,
+// errors before warnings, each by line.
 export function groupProblems(problems) {
   const groups = new Map();
   for (const x of problems ?? []) {
@@ -21,8 +22,10 @@ export function groupProblems(problems) {
     if (!groups.has(key)) groups.set(key, {box: x.box, path: x.path, problems: []});
     groups.get(key).problems.push(x);
   }
+  const clean = g => (g.problems.some(x => x.severity === 'error') ? 0 : 1);
   const out = [...groups.values()].sort((a, b) =>
-    boxRank(a.box) - boxRank(b.box) || String(a.path ?? '').localeCompare(String(b.path ?? '')));
+    boxRank(a.box) - boxRank(b.box) || clean(a) - clean(b)
+    || String(a.path ?? '').localeCompare(String(b.path ?? '')));
   for (const g of out) {
     g.problems.sort((a, b) => sevRank(a.severity) - sevRank(b.severity) || lineOf(a) - lineOf(b));
   }
@@ -46,8 +49,9 @@ export function errorsBlock(problems) {
       const where = x.box == null ? 'the proposal as a whole'
         : `${x.box} box, ${x.path}${Number.isFinite(x.line) ? `, line ${x.line}` : ''}`;
       const said = x.message ? ` Lint said: ${sentence(x.message)}` : '';
+      const became = Number.isFinite(x.expanded?.line) ? ` In the device.yaml it became: line ${x.expanded.line}.` : '';
       const fix = x.hint ? ` Fix: ${sentence(x.hint)}` : '';
-      lines.push(`- ${where}: ${x.rule} ${sentence(x.meaning)}${said}${fix}`);
+      lines.push(`- ${where}: ${x.rule} ${sentence(x.meaning)}${said}${became}${fix}`);
     }
   }
   return lines.length ? `${COPY_LEAD}\n\n${lines.join('\n')}\n` : '';
@@ -59,16 +63,34 @@ const topKey = (text, key) => {
 };
 const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
-// Where the library would keep a pasted device: <vendor>/<name>/device.yaml.
+// A layout.yaml (Portrayal #1950) says so with its top-level `layout-format`
+// key; anything else in the device box is a device.yaml.
+export const boxOf = text => (/^layout-format:/m.test(text ?? '') ? 'layout' : 'device');
+
+// The lines of the expanded device.yaml that findings on a layout name, each
+// with the worst severity among them: Map(line -> 'error' | 'warning').
+export function expandedMarks(problems) {
+  const marks = new Map();
+  for (const x of problems ?? []) {
+    const n = x.expanded?.line;
+    if (!Number.isFinite(n)) continue;
+    if (marks.get(n) !== 'error') marks.set(n, x.severity === 'error' ? 'error' : 'warning');
+  }
+  return marks;
+}
+
+// Where the library would keep a pasted device: <vendor>/<name>/device.yaml,
+// or <vendor>/<name>/layout.yaml for a layout.
 // The vendor is the one vendors.json names for the device's manufacturer (by
 // its display name, an aka, or its key), else the manufacturer as a slug, so a
-// new vendor still gets a path. 'device.yaml' when the text does not say.
+// new vendor still gets a path. 'device.yaml' (or 'layout.yaml') when the text does not say.
 export function devicePath(text, vendorsIndex) {
   const name = topKey(text, 'name');
   const maker = topKey(text, 'manufacturer');
-  if (!name || !maker || !vendorsIndex) return 'device.yaml';
+  const file = boxOf(text) === 'layout' ? 'layout.yaml' : 'device.yaml';
+  if (!name || !maker || !vendorsIndex) return file;
   const want = maker.toLowerCase();
   const hit = Object.entries(vendorsIndex.vendors ?? {}).find(([key, v]) =>
     [key, v.display, ...(v.aka ?? [])].some(n => String(n ?? '').toLowerCase() === want));
-  return `${hit ? hit[0] : slug(maker)}/${name}/device.yaml`;
+  return `${hit ? hit[0] : slug(maker)}/${name}/${file}`;
 }
