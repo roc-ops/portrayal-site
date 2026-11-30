@@ -58,3 +58,26 @@ test('the expanded device.yaml is marked on each line a finding names, worst sev
                                onLayout(111, null), {box: 'device', path: 'a/b/device.yaml', line: 3, severity: 'error'}]);
   assert.deepEqual([...marks.entries()].sort((a, b) => a[0] - b[0]), [[101, 'error'], [150, 'error']]);
 });
+
+// A FOLDED FINDING (Portrayal cc604c0ef): one bad ref in a block of 24 ports is
+// one finding with count 24 and every expanded place in expandedAll.
+const folded = (n = 3) => ({
+  ...onLayout(111, 101), count: n,
+  expandedAll: Array.from({length: n}, (_, i) => ({path: 'example/layout-switch/device.yaml', line: 101 + i,
+                                                   message: `unresolvable ref common/no-such-jack@1 (port-${i + 1})`})),
+});
+
+test('a folded finding is copied once, saying how many places it was found and where the first is', () => {
+  const text = errorsBlock([folded(24)]);
+  assert.equal(text.split('\n').filter(l => l.startsWith('- ')).length, 1);
+  assert.match(text, /In the device\.yaml it became: line 101, and 23 more places like it \(lines 102-124\)\./);
+});
+
+test('a folded finding marks every expanded line it names', () => {
+  const marks = expandedMarks([folded(3)]);
+  assert.deepEqual([...marks.keys()].sort((a, b) => a - b), [101, 102, 103]);
+});
+
+test('a finding folded from one place reads as an unfolded one', () => {
+  assert.match(errorsBlock([folded(1)]), /In the device\.yaml it became: line 101\. Fix/);
+});

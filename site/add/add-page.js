@@ -48,7 +48,9 @@ function render(r) {
       el('span', {class: 'add-line mono', text: Number.isFinite(x.line) ? `line ${x.line}` : 'file'}),
       el('span', {class: 'lr-sev', 'data-sev': x.severity === 'error' ? 'error' : 'warn', text: x.severity}),
       ruleNode(x.rule),
-      el('span', {class: 'add-meaning', text: x.meaning}),
+      el('span', {class: 'add-meaning'}, [
+        x.count > 1 ? el('span', {class: 'add-count mono', title: `found in ${x.count} places of the device.yaml it became`, text: `×${x.count}`}) : null,
+        x.meaning]),
       x.message ? el('span', {class: 'add-message mono', text: x.message}) : null,
       x.hint ? el('span', {class: 'add-hint', text: `Fix: ${x.hint}`}) : null,
       Number.isFinite(x.expanded?.line) && $('addExpandedText').childElementCount

@@ -3670,6 +3670,7 @@ def check_add_layout(page, base):
                 rows: [...g.querySelectorAll('.add-problem')].map(row => ({
                   sev: row.dataset.severity, rule: row.querySelector('.add-rule')?.textContent,
                   line: row.querySelector('.add-line')?.textContent,
+                  count: row.querySelector('.add-count')?.textContent ?? null,
                   became: row.querySelector('.add-became')?.textContent ?? null,
                   href: row.querySelector('.add-became')?.getAttribute('href') ?? null })) })),
             };
@@ -3705,10 +3706,12 @@ def check_add_layout(page, base):
         return bad + [miss]
     got = shown()
     l5 = [r for g in got["groups"] if g["box"] == "layout" for r in g["rows"] if r["rule"] == "L5" and r["sev"] == "error"]
-    if len(l5) != 24 or l5[0]["line"] != "line 111" or l5[0]["became"] != "device.yaml line 101":
-        bad.append(f"layout: the bad ref is not 24 L5 errors at layout line 111, the first at device.yaml line 101: {l5[:2]}")
-    if got["marks"].get("101") != "error":
-        bad.append(f"layout: expanded line 101 is not marked an error: {dict(list(got['marks'].items())[:4])}")
+    # One bad ref in the 24-jack block is ONE finding, folded by the kit
+    # (Portrayal cc604c0ef): count 24, every place in expandedAll.
+    if len(l5) != 1 or l5[0]["line"] != "line 111" or l5[0]["count"] != "×24" or l5[0]["became"] != "device.yaml line 101":
+        bad.append(f"layout: the bad ref is not one L5 error ×24 at layout line 111, first at device.yaml line 101: {l5[:2]}")
+    if any(got["marks"].get(str(n)) != "error" for n in range(101, 125)):
+        bad.append(f"layout: expanded lines 101-124 are not all marked errors: {dict(list(got['marks'].items())[:4])}")
     page.click("#addCopy")
     try:
         page.wait_for_function("document.getElementById('addCopyNote').textContent.startsWith('Copied')", timeout=5000)
@@ -3716,7 +3719,7 @@ def check_add_layout(page, base):
     except Exception:
         clip = ""
     want = f"layout box, {lp}, line 111: L5"
-    if want not in clip or "In the device.yaml it became: line 101." not in clip:
+    if want not in clip or "In the device.yaml it became: line 101, and 23 more places like it (lines 102-124)." not in clip:
         bad.append(f"layout: the copied errors do not name {want!r} and the device.yaml line: {clip[:240]!r}")
 
     miss = paste("layout/no-ref.yaml")
@@ -3926,13 +3929,12 @@ def check_add_prompts(page, base):
     page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
     rows = page.evaluate("""() => [...document.querySelectorAll('#addProblems .add-group')].flatMap(g =>
         [...g.querySelectorAll('.add-problem')].map(r => [g.dataset.box, g.dataset.path, r.dataset.severity, r.querySelector('.add-rule')?.textContent]))""")
-    # The rule is the kit's to name: 'no-skin' (a warning) up to Portrayal
-    # 8ed51534f, lint's own L3 (an error) from 517784bac on. Either way the
-    # contract's box is told its skin is missing, which is what shows the
-    # skin box was in the file set and is not any more.
-    if not any(r[0] == "component" and r[1] == "example/psu-650w/v1/contract.yaml" and r[3] in ("L3", "no-skin") for r in rows):
-        bad.append(f"prompts: removing the skin box did not tell the contract its skin is missing: {rows[:4]}")
-    if any(r[0] == "component" and r[3] in ("L3", "no-skin") for r in state_rows):
+    # A skinless contract is lint's own L3, an ERROR (Portrayal 517784bac): so
+    # an error on the contract's box shows the skin box was in the file set
+    # and is not any more.
+    if not any(r[0] == "component" and r[1] == "example/psu-650w/v1/contract.yaml" and r[2] == "error" and r[3] == "L3" for r in rows):
+        bad.append(f"prompts: removing the skin box did not give the contract lint's L3 error: {rows[:4]}")
+    if any(r[0] == "component" and r[3] == "L3" for r in state_rows):
         bad.append("prompts: the contract was told its skin is missing while the skin box was there")
     return bad
 

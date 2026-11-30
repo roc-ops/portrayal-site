@@ -49,12 +49,34 @@ export function errorsBlock(problems) {
       const where = x.box == null ? 'the proposal as a whole'
         : `${x.box} box, ${x.path}${Number.isFinite(x.line) ? `, line ${x.line}` : ''}`;
       const said = x.message ? ` Lint said: ${sentence(x.message)}` : '';
-      const became = Number.isFinite(x.expanded?.line) ? ` In the device.yaml it became: line ${x.expanded.line}.` : '';
+      const became = becameText(x);
       const fix = x.hint ? ` Fix: ${sentence(x.hint)}` : '';
       lines.push(`- ${where}: ${x.rule} ${sentence(x.meaning)}${said}${became}${fix}`);
     }
   }
   return lines.length ? `${COPY_LEAD}\n\n${lines.join('\n')}\n` : '';
+}
+
+// Lines as runs: [102, 103, 104, 110] -> '102-104, 110'.
+function lineRuns(nums) {
+  const out = [];
+  for (const n of [...new Set(nums)].sort((a, b) => a - b)) {
+    const last = out.at(-1);
+    if (last && n === last[1] + 1) last[1] = n; else out.push([n, n]);
+  }
+  return out.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)).join(', ');
+}
+
+// Where in the expanded device.yaml a finding on a layout was found. A folded
+// finding (count > 1, Portrayal cc604c0ef) names its first place and how many
+// more there are like it.
+function becameText(x) {
+  if (!Number.isFinite(x.expanded?.line)) return '';
+  const more = (x.expandedAll ?? []).map(e => e.line).filter(n => Number.isFinite(n) && n !== x.expanded.line);
+  if ((x.count ?? 1) < 2 || !more.length) return ` In the device.yaml it became: line ${x.expanded.line}.`;
+  const n = Math.max(x.count - 1, more.length);
+  return ` In the device.yaml it became: line ${x.expanded.line}, and ${n} more place${n === 1 ? '' : 's'} like it`
+    + ` (line${more.length === 1 ? '' : 's'} ${lineRuns(more)}).`;
 }
 
 const topKey = (text, key) => {
@@ -67,14 +89,17 @@ const slug = s => s.toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g
 // key; anything else in the device box is a device.yaml.
 export const boxOf = text => (/^layout-format:/m.test(text ?? '') ? 'layout' : 'device');
 
-// The lines of the expanded device.yaml that findings on a layout name, each
+// The lines of the expanded device.yaml that findings on a layout name (every
+// place of a folded one), each
 // with the worst severity among them: Map(line -> 'error' | 'warning').
 export function expandedMarks(problems) {
   const marks = new Map();
   for (const x of problems ?? []) {
-    const n = x.expanded?.line;
-    if (!Number.isFinite(n)) continue;
-    if (marks.get(n) !== 'error') marks.set(n, x.severity === 'error' ? 'error' : 'warning');
+    const lines = [x.expanded?.line, ...(x.expandedAll ?? []).map(e => e.line)];
+    for (const n of lines) {
+      if (!Number.isFinite(n)) continue;
+      if (marks.get(n) !== 'error') marks.set(n, x.severity === 'error' ? 'error' : 'warning');
+    }
   }
   return marks;
 }
