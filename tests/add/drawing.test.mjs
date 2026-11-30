@@ -43,3 +43,17 @@ test("a face downloads under the name the proposal's own build gives it, shared 
   assert.equal(faceFileName(r, 'front'), 'overlay-switch.base.front.svg', 'drawn once, under the base name');
   assert.equal(BAND, 'PROPOSAL, not reviewed');
 });
+
+test('a proposal lint finds unsafe SVG in is never drawn in 3D, and the page says which files', async () => {
+  const {unsafeSvg, skip3d} = await import('../../site/add/drawing.js');
+  const problems = [
+    {box: 'skin', path: 'acme/psu-9/v1/skins/default.svg', rule: 'unsafe-svg', severity: 'error'},
+    {box: 'skin', path: 'acme/psu-9/v1/skins/default.svg', rule: 'unsafe-svg', severity: 'error'},
+    {box: 'component', path: 'acme/psu-9/v1/contract.yaml', rule: 'L3', severity: 'error'},
+  ];
+  assert.deepEqual(unsafeSvg(problems), ['acme/psu-9/v1/skins/default.svg']);
+  assert.deepEqual(unsafeSvg([{rule: 'L3'}]), []);
+  assert.deepEqual(unsafeSvg(undefined), []);
+  assert.match(skip3d(['acme/psu-9/v1/skins/default.svg']), /^Not drawn in 3D: acme\/psu-9\/v1\/skins\/default\.svg carries markup that is unsafe/);
+  assert.equal(skip3d([]), '');
+});

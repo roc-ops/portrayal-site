@@ -21,10 +21,13 @@ const box = $('deviceBox'), drop = $('deviceDrop'), results = $('addResults');
 const status = t => { $('addStatus').textContent = t; };
 let vendors = null;
 let lastDevice = '';     // the device box's text before a reply was pasted over it
-let heading = null;      // {path, from}: the path a reply's heading gave the device box's file
+let heading = null;      // {path, text}: the path a reply's heading gave the device box's file, and that file
 let sent = null;         // {files, expanded, result}: what the download and request are for
 
-const filedAt = text => filedPath(text, vendors, heading);
+// The heading's own-keys path is worked out here, not when the reply came: a
+// reply pasted before vendors.json loads would otherwise keep a path made
+// without it.
+const filedAt = text => filedPath(text, vendors, heading && {path: heading.path, from: devicePath(heading.text, vendors)});
 let errors = '';
 let run = 0;
 let timer = 0;
@@ -67,7 +70,7 @@ function showSend() {
 
 $('addDownload').addEventListener('click', () => {
   if (!sent) return;
-  const blob = new Blob([proposalZip(zipEntries(sent.files, sent.expanded))], {type: 'application/zip'});
+  const blob = new Blob([proposalZip(zipEntries(sent.files, sent.expanded))], {type: 'application/octet-stream'});
   const url = URL.createObjectURL(blob);
   const a = Object.assign(document.createElement('a'), {href: url, download: zipName(sent.files)});
   document.body.append(a);
@@ -217,7 +220,7 @@ function takeReply() {
   const files = splitReply(box.value);
   if (!files) return false;
   const main = files.find(f => isDeviceBox(f.box));
-  if (main) heading = {path: main.path, from: devicePath(main.text, vendors)};
+  if (main) heading = {path: main.path, text: main.text};
   box.value = main ? main.text : lastDevice;
   for (const f of files) if (f !== main) setExtra(f);
   return true;
@@ -262,7 +265,7 @@ async function check() {
     // Drawn whatever lint found: a drawing shows a fault a message cannot.
     // A layout that did not expand has nothing to draw.
     if (kind === 'layout' && !x?.devices?.length) clearDrawing();
-    else drawProposal(files);
+    else drawProposal(files, r.problems);
   } catch (e) {
     if (mine === run) {
       results.hidden = true;

@@ -3793,9 +3793,11 @@ def check_add_drawn(page, base):
         return page.evaluate("""async () => {
             const faces = async id => Promise.all([...document.querySelectorAll(`#${id} figure.add-face`)].map(async f => {
               const img = f.querySelector('img'), a = f.querySelector('a[download]');
-              const text = a ? await (await fetch(a.href)).text() : '';
+              const got = a ? await (await fetch(a.href)).blob() : null;
+              const text = got ? await got.text() : '';
+              const shown = img ? await (await fetch(img.src)).text() : null;
               return {face: f.dataset.face, loaded: !!(img && img.complete && img.naturalWidth > 0),
-                      same: !!(img && a && img.src === a.href), name: a?.getAttribute('download') ?? null,
+                      same: shown === text, type: got?.type ?? null, name: a?.getAttribute('download') ?? null,
                       banded: text.includes('PROPOSAL, not reviewed'), text};
             }));
             const stage = document.getElementById('add3d');
@@ -3824,6 +3826,10 @@ def check_add_drawn(page, base):
     for f in got["large"] + got["small"]:
         if not (f["loaded"] and f["same"] and f["banded"]):
             bad.append(f"drawn: the {f['face']} face is not shown and downloadable with its band: loaded={f['loaded']} same={f['same']} banded={f['banded']}")
+        # A download, never a page: an image/svg+xml blob opened in a tab
+        # would render (and run) in this site's origin.
+        if f["type"] != "application/octet-stream":
+            bad.append(f"drawn: the {f['face']} face's SVG link is a {f['type']!r} blob, not application/octet-stream")
         if f["name"] != f"overlay-switch.base.{f['face']}.svg":
             bad.append(f"drawn: the {f['face']} face downloads as {f['name']!r}")
     if got["missing"] is not None:
@@ -3977,6 +3983,30 @@ def check_add_prompts(page, base):
     shown = page.text_content("#devicePath")
     if shown != "juniper/ex3300-24t/device.yaml":
         bad.append(f"prompts: a plain device.yaml after a reply is filed at {shown!r}, not juniper/ex3300-24t/device.yaml")
+
+    # The same reply pasted before vendors.json has loaded keeps its heading's
+    # path too (site PR #286 review): vendors.json is held back until the
+    # paste is in.
+    gate = {"open": False}
+
+    def hold(route):
+        for _ in range(100):
+            if gate["open"]:
+                break
+            page.wait_for_timeout(50)
+        route.continue_()
+    page.route("**/assets/dist/vendors.json", hold)
+    page.goto(f"{base}/add.html", wait_until="domcontentloaded")
+    page.wait_for_selector("#deviceBox", timeout=READY_MS)
+    page.wait_for_function("!!document.getElementById('deviceBox')")
+    page.fill("#deviceBox", reply)
+    gate["open"] = True
+    page.wait_for_selector("body[data-add-ready]", state="attached", timeout=READY_MS)
+    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
+    page.unroute("**/assets/dist/vendors.json")
+    shown = page.text_content("#devicePath")
+    if shown != "example/overlay-switch-24/device.yaml":
+        bad.append(f"prompts: a reply pasted before vendors.json loaded is filed at {shown!r}, not its heading's path")
     return bad
 
 
@@ -4136,6 +4166,75 @@ def check_add_components(page, base):
         bad.append(f"components: lint's 'library-has' warning is not listed: {rules[:5]}")
     if any(b["offered"] for b in boxes()):
         bad.append("components: a pair is offered for an all-in-library device")
+    return bad
+
+
+# A PROPOSAL IS A STRANGER'S FILE (site PR #286 review): a chat assistant
+# that read a prompt-injected vendor page can put script into a skin. Paste a
+# reply whose skin carries an onerror handler and a <script>, run the whole
+# flow - lint, the faces, the 3D view, the SVG links, the zip - and hold that
+# none of it ever runs in this origin. The kit refuses such a skin (lint rule
+# unsafe-svg, Portrayal #1953 SECURITY); the page then skips the 3D view, and
+# every download is an octet-stream blob, never a page.
+@extra("add.html never runs script from a pasted skin: lint, faces, 3D, the SVG links and the zip")
+def check_add_svg_safety(page, base):
+    import io
+    import zipfile
+    bad = []
+    page.on("pageerror", lambda e: bad.append(f"svg: uncaught {e}"))
+    evil = ('<image href="x" onerror="window.__pwned=1" width="1" height="1"/>\n'
+            '  <script>window.__pwned=2</script>\n</svg>')
+    reply = add_fixture("reply/reply.md")
+    skin_end = reply.index("</svg>", reply.index("### skin box"))
+    reply = reply[:skin_end] + evil + reply[skin_end + len("</svg>"):]
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(f"{base}/add.html", wait_until="load")
+    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
+    pwned = lambda: page.evaluate("window.__pwned ?? null")
+
+    page.fill("#deviceBox", reply)
+    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
+    rules = page.evaluate("""() => [...document.querySelectorAll('#addProblems .add-problem')].map(r =>
+        [r.closest('.add-group').dataset.box, r.dataset.severity, r.querySelector('.add-rule')?.textContent])""")
+    if ["skin", "error", "unsafe-svg"] not in rules:
+        bad.append(f"svg: lint did not refuse the skin as unsafe-svg: {rules[:6]}")
+    try:
+        page.wait_for_selector("#addDrawn[data-drawn]", state="attached", timeout=READY_MS)
+    except Exception:
+        bad.append(f"svg: the proposal was not drawn: {page.text_content('#addDrawStatus')!r}")
+    got = page.evaluate("""async () => ({
+        skipped: document.getElementById('add3dSkip')?.checkVisibility() ? document.getElementById('add3dSkip').textContent : '',
+        canvas: !!document.querySelector('#add3d canvas'),
+        types: await Promise.all([...document.querySelectorAll('#addDrawn .add-face a[download]')].map(async a =>
+          (await (await fetch(a.href)).blob()).type)) })""")
+    if got["canvas"] or "unsafe" not in got["skipped"]:
+        bad.append(f"svg: the 3D view was given an unsafe proposal, or does not say why it is skipped: {got['skipped']!r} canvas={got['canvas']}")
+    if not got["types"] or any(t != "application/octet-stream" for t in got["types"]):
+        bad.append(f"svg: a face's SVG link is not an octet-stream blob: {got['types']}")
+    # A face link opened as a page (here in a frame, which runs a rendered SVG
+    # in this origin as a tab would): an octet-stream blob downloads, it never
+    # renders.
+    framed = page.evaluate("""async () => {
+        const a = document.querySelector('#addDrawn .add-face a[download]');
+        if (!a) return 'no link';
+        const f = Object.assign(document.createElement('iframe'), {src: a.href});
+        document.body.append(f);
+        await new Promise(ok => setTimeout(ok, 1500));
+        let ran = null;
+        try { ran = f.contentWindow.__pwned ?? null; } catch { ran = null; }
+        f.remove();
+        return ran; }""")
+    if framed not in (None, "no link"):
+        bad.append(f"svg: a face link opened as a page ran the skin's script ({framed!r})")
+    # The zip, if offered, is an octet-stream download; its skin is the text pasted.
+    if not page.evaluate("document.getElementById('addDownload').disabled"):
+        with page.expect_download(timeout=10000) as d:
+            page.click("#addDownload")
+        with open(d.value.path(), "rb") as f:
+            zipfile.ZipFile(io.BytesIO(f.read()))
+    page.wait_for_timeout(500)
+    if pwned() is not None:
+        bad.append(f"svg: the pasted skin's script ran in the page (window.__pwned = {pwned()!r})")
     return bad
 
 

@@ -7,7 +7,7 @@
 // the SAME viewer (its dist already holds every configuration); new text
 // disposes the viewer and makes a new one over the new build.
 import {renderProposal, proposalDist} from './kit.js';
-import {faceLayout, missingNotice, configLabel, faceFileName} from './drawing.js';
+import {faceLayout, missingNotice, configLabel, faceFileName, unsafeSvg, skip3d} from './drawing.js';
 import {siteDist} from '../dist.js';
 import {$} from './dom.js';
 
@@ -16,6 +16,7 @@ const status = t => { $('addDrawStatus').textContent = t; };
 const FACE_NAME = {front: 'Front', rear: 'Rear', top: 'Top', bottom: 'Bottom', left: 'Left', right: 'Right'};
 
 let files = null;        // the file set drawn now
+let unsafe = [];         // the files lint refused as unsafe SVG: no 3D for this proposal
 let viewer = null;
 let urls = [];           // object URLs of the faces on show, revoked when they change
 let run = 0;
@@ -26,14 +27,18 @@ function showFaces(r) {
   for (const u of urls) URL.revokeObjectURL(u);
   urls = [];
   const figure = face => {
+    // Two blobs of the same text. The image's is image/svg+xml: an <img> never
+    // runs script. The download's is octet-stream, so opening it in a tab
+    // saves it instead of rendering it as a page in this origin.
     const url = URL.createObjectURL(new Blob([r.faces[face]], {type: 'image/svg+xml'}));
-    urls.push(url);
+    const file = URL.createObjectURL(new Blob([r.faces[face]], {type: 'application/octet-stream'}));
+    urls.push(url, file);
     const fig = document.createElement('figure');
     fig.className = 'add-face';
     fig.dataset.face = face;
     const img = Object.assign(document.createElement('img'), {src: url, alt: `${FACE_NAME[face]} of the proposal`});
     const cap = document.createElement('figcaption');
-    const a = Object.assign(document.createElement('a'), {href: url, textContent: 'SVG'});
+    const a = Object.assign(document.createElement('a'), {href: file, textContent: 'SVG'});
     a.setAttribute('download', faceFileName(r, face));
     cap.append(`${FACE_NAME[face]} `, a);
     fig.append(img, cap);
@@ -57,7 +62,24 @@ function showConfigs(r) {
 const imagesIn = () => Promise.all([...section.querySelectorAll('.add-face img')].map(img =>
   img.complete ? null : new Promise(ok => { img.onload = img.onerror = ok; })));
 
+// The kit's viewer reads the faces as markup (its hit index), so a proposal
+// lint refused as unsafe SVG is never handed to it: no viewer, and the reason.
+function drop3d(why) {
+  viewer?.dispose();
+  viewer = null;
+  stage.replaceChildren();
+  delete stage.dataset.device;
+  delete stage.dataset.config;
+  stage.hidden = true;
+  $('add3dSkip').textContent = why;
+  $('add3dSkip').hidden = !why;
+}
+
 async function show3d(r, fresh) {
+  const why = skip3d([...new Set([...unsafe, ...unsafeSvg(r.problems)])]);
+  if (why) return drop3d(why);
+  stage.hidden = false;
+  $('add3dSkip').hidden = true;
   if (fresh || !viewer) {
     viewer?.dispose();
     stage.replaceChildren();
@@ -92,9 +114,11 @@ async function draw(set, config, fresh) {
   }
 }
 
-/** A new proposal: draw it at its default configuration, on a new viewer. */
-export function drawProposal(set) {
+/** A new proposal: draw it at its default configuration, on a new viewer.
+ *  `problems` are lint's for it: unsafe SVG among them keeps it out of 3D. */
+export function drawProposal(set, problems = []) {
   files = set;
+  unsafe = unsafeSvg(problems);
   return draw(set, null, true);
 }
 

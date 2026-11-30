@@ -46,3 +46,18 @@ export function faceFileName(result, face) {
   }
   return faceFile(index ?? {device: result.device}, result.config, face);
 }
+
+// The files lint refuses as unsafe SVG (rule 'unsafe-svg', Portrayal #1953
+// SECURITY): markup that could run as script, such as an on* handler, a
+// <script> or a javascript: link. A proposal is a stranger's file, and the 3D
+// viewer reads its faces as markup, so such a proposal is never handed to it.
+export function unsafeSvg(problems) {
+  return [...new Set((problems ?? []).filter(x => x.rule === 'unsafe-svg').map(x => x.path ?? 'a file'))];
+}
+
+/** Why the 3D view is skipped, or ''. */
+export function skip3d(paths) {
+  if (!paths.length) return '';
+  return `Not drawn in 3D: ${list(paths)} ${paths.length === 1 ? 'carries' : 'carry'} markup that is unsafe in a page `
+    + '(lint\'s unsafe-svg). Ask the assistant for the file again without it, and the 3D view comes back.';
+}
