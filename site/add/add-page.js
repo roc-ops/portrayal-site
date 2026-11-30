@@ -1,0 +1,123 @@
+// The Add a device page, /add (Portrayal #1948): a device box, and the results
+// @portrayal/kit/proposal's lintProposal returns for it. The page checks
+// nothing itself; site/add/kit.js is the one door to the kit, and
+// site/add/model.js lays the results out (by box and line, errors first) and
+// writes the block a visitor pastes back to their assistant.
+import {lintProposal} from './kit.js';
+import {groupProblems, errorsBlock, devicePath} from './model.js';
+import {ruleHref} from '../lintcodes.js';
+
+const $ = id => document.getElementById(id);
+const el = (tag, attrs = {}, kids = []) => {
+  const n = document.createElement(tag);
+  for (const [k, v] of Object.entries(attrs)) {
+    if (k === 'class') n.className = v;
+    else if (k === 'text') n.textContent = v;
+    else n.setAttribute(k, v);
+  }
+  for (const c of [].concat(kids)) if (c != null) n.append(c);
+  return n;
+};
+
+const box = $('deviceBox'), drop = $('deviceDrop'), results = $('addResults');
+const status = t => { $('addStatus').textContent = t; };
+let vendors = null;
+let errors = '';
+let run = 0;
+let timer = 0;
+
+function ruleNode(rule) {
+  return /^L\d+$/.test(rule) ? el('a', {class: 'add-rule mono', href: ruleHref(rule), text: rule})
+    : el('span', {class: 'add-rule mono', text: rule});
+}
+
+function render(r) {
+  const groups = groupProblems(r.problems);
+  const list = $('addProblems');
+  list.replaceChildren(...groups.map(g => el('section', {class: 'add-group', 'data-box': g.box, 'data-path': g.path}, [
+    el('h2', {class: 'add-group-head'}, [
+      el('span', {class: 'add-box-name', text: `${g.box[0].toUpperCase()}${g.box.slice(1)} box`}),
+      el('span', {class: 'add-box-path mono', text: g.path}),
+    ]),
+    el('ol', {class: 'add-list'}, g.problems.map(x => el('li', {class: 'add-problem', 'data-severity': x.severity}, [
+      el('span', {class: 'add-line mono', text: Number.isFinite(x.line) ? `line ${x.line}` : 'file'}),
+      el('span', {class: 'lr-sev', 'data-sev': x.severity === 'error' ? 'error' : 'warn', text: x.severity}),
+      ruleNode(x.rule),
+      el('span', {class: 'add-meaning', text: x.meaning}),
+      x.hint ? el('span', {class: 'add-hint', text: `Fix: ${x.hint}`}) : null,
+    ]))),
+  ])));
+  if (!groups.length) list.replaceChildren(el('p', {class: 'add-clean', text: 'No problems found in the rules checked here.'}));
+
+  $('addSkipped').querySelector('ul').replaceChildren(...(r.skipped ?? []).map(s =>
+    el('li', {'data-rule': s.rule}, [ruleNode(s.rule), ` ${s.reason}`])));
+  const lib = r.library ?? {};
+  $('addLibrary').textContent = `Checked against the library as of ${lib.date ?? 'an unknown date'}`
+    + (lib.commit ? ` (${lib.commit})` : '') + `, at maturity ${r.maturity ?? 'modelled'}.`;
+
+  errors = errorsBlock(r.problems);
+  const n = r.problems.filter(x => x.severity === 'error').length;
+  const w = r.problems.length - n;
+  $('addCopy').disabled = !errors;
+  $('addCopyNote').textContent = errors ? '' : 'No errors to copy.';
+  status(`${n} error${n === 1 ? '' : 's'}, ${w} warning${w === 1 ? '' : 's'}.`);
+  results.hidden = false;
+  results.dataset.checked = '';
+}
+
+async function check() {
+  const text = box.value;
+  const path = devicePath(text, vendors);
+  $('devicePath').textContent = path;
+  const mine = ++run;
+  if (!text.trim()) {
+    results.hidden = true;
+    delete results.dataset.checked;
+    status('Waiting for a device.yaml.');
+    return;
+  }
+  status('Checking…');
+  try {
+    const r = await lintProposal([{box: 'device', path, text}]);
+    if (mine === run) render(r);
+  } catch (e) {
+    if (mine === run) status(`The check could not run: ${e?.message ?? e}`);
+  }
+}
+
+const soon = () => { clearTimeout(timer); timer = setTimeout(check, 250); };
+box.addEventListener('input', soon);
+
+async function takeFile(file) {
+  if (!file) return;
+  box.value = await file.text();
+  check();
+}
+$('deviceFile').addEventListener('change', e => takeFile(e.target.files?.[0]));
+drop.addEventListener('dragover', e => { e.preventDefault(); drop.classList.add('is-over'); });
+drop.addEventListener('dragleave', () => drop.classList.remove('is-over'));
+drop.addEventListener('drop', e => {
+  const file = e.dataTransfer?.files?.[0];
+  drop.classList.remove('is-over');
+  if (!file) return;               // dropped text lands in the textarea by itself
+  e.preventDefault();
+  takeFile(file);
+});
+
+$('addCopy').addEventListener('click', async () => {
+  if (!errors) return;
+  try {
+    await navigator.clipboard.writeText(errors);
+    $('addCopyNote').textContent = 'Copied. Paste it to your assistant.';
+  } catch {
+    $('addCopyNote').textContent = 'Your browser would not copy; select the errors above instead.';
+  }
+});
+
+try {
+  vendors = await (await fetch('assets/dist/vendors.json')).json();
+} catch {
+  vendors = null;                  // the path falls back to device.yaml
+}
+document.body.dataset.addReady = '';
+if (box.value.trim()) check();

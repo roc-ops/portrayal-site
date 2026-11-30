@@ -61,7 +61,7 @@ PAGES = ["index.html", "explorer.html", "annotate.html", "components.html",
          "compare.html", "drawings.html", "drawio.html", "exporter.html",
          "schema.html", "lint.html", "entities.html", "kit.html", "schematic.html", "marks-harness.html",
          "viewer3d-harness.html", "rack.html", "contribute.html",
-         "components/catalog.html", "facts.html"]
+         "components/catalog.html", "facts.html", "add.html"]
 
 # REQUESTS THAT ARE MEANT TO MISS. compare.html overlays a photograph on a
 # drawing and asks for one per view; this repository has never shipped any, and
@@ -3468,6 +3468,64 @@ def check_lint_page(page, base):
     except Exception:
         bad.append(f"schema: clicking {first} did not land on a rule on lint.html")
     return bad
+
+
+# THE ADD A DEVICE PAGE (Portrayal #1948), smoke: load /add, paste the
+# all-in-library fixture (tests/add/fixtures/, a modelled device from
+# Portrayal's library) into the device box, and see lint results for it: a
+# group for that file by box, each finding with its rule, meaning and hint,
+# the skipped rules with L53 among them, the library's date, and the
+# "PROPOSAL, not reviewed" band. What the findings are is the kit's, and is
+# held by tests/add and the kit's own tests; this holds that the page shows them.
+@extra("add.html lints a pasted device.yaml and shows results by box, the skipped rules and the library date")
+def check_add_page(page, base):
+    bad = []
+    page.on("pageerror", lambda e: bad.append(f"add: uncaught {e}"))
+    text = (HERE / "tests" / "add" / "fixtures" / "all-in-library" / "device.yaml").read_text()
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(f"{base}/add.html", wait_until="load")
+    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
+    if page.is_visible("#addResults"):
+        bad.append("add: results show before anything is pasted")
+    page.fill("#deviceBox", text)
+    try:
+        page.wait_for_selector("#addResults[data-checked]", timeout=READY_MS)
+    except Exception:
+        return bad + ["add: no results after pasting the all-in-library fixture"]
+    got = page.evaluate("""() => ({
+        groups: [...document.querySelectorAll('#addProblems .add-group')].map(g => ({
+            box: g.dataset.box, path: g.dataset.path,
+            rows: [...g.querySelectorAll('.add-problem')].map(r => ({
+                sev: r.dataset.severity, rule: r.querySelector('.add-rule')?.textContent,
+                line: r.querySelector('.add-line')?.textContent,
+                meaning: r.querySelector('.add-meaning')?.textContent })) })),
+        skipped: [...document.querySelectorAll('#addSkipped [data-rule]')].map(n => n.dataset.rule),
+        library: document.getElementById('addLibrary')?.textContent ?? '',
+        band: document.getElementById('addBand')?.textContent ?? '',
+        bandShown: !!document.getElementById('addBand')?.checkVisibility(),
+        shown: !!document.getElementById('addResults')?.checkVisibility() })""")
+    if not got["shown"]:
+        bad.append("add: the results are not visible")
+    want = ("device", "juniper/ex3300-24t/device.yaml")
+    if not got["groups"] or (got["groups"][0]["box"], got["groups"][0]["path"]) != want:
+        bad.append(f"add: first group is {[(g['box'], g['path']) for g in got['groups']]}, want {want}")
+    rows = [r for g in got["groups"] for r in g["rows"]]
+    if not rows:
+        bad.append("add: no finding rows for the pasted device")
+    for r in rows:
+        if not (r["rule"] and r["meaning"] and r["line"]):
+            bad.append(f"add: a finding without its rule, meaning or line: {r}")
+    sevs = [r["sev"] for g in got["groups"] for r in g["rows"]]
+    if sevs != sorted(sevs, key=lambda s: s != "error") and len(got["groups"]) == 1:
+        bad.append(f"add: warnings before errors: {sevs}")
+    if "L53" not in got["skipped"]:
+        bad.append(f"add: the skipped rules {got['skipped']} do not list the lock check L53")
+    if not re.search(r"\d{4}-\d{2}-\d{2}", got["library"]):
+        bad.append(f"add: no library date: {got['library']!r}")
+    if "PROPOSAL, not reviewed" not in got["band"] or not got["bandShown"]:
+        bad.append(f"add: no visible 'PROPOSAL, not reviewed' band: {got['band']!r}")
+    return bad
+
 
 @extra("configuredFace snapshots swaps/fields, immune to the caller mutating them before awaiting")
 def check_configured_face_snapshot(page, base):
