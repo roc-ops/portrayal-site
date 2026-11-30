@@ -4275,54 +4275,101 @@ def check_add_svg_safety(page, base):
 # the real createShell, in Chromium, over a proposal whose legend is markup,
 # from inside /add, and hold that the words are rowed as words: no script, no
 # load, and the legend readable in the tree.
-@extra("the kit's shell over a proposal shows a legend that is markup as its words: nothing runs, nothing loads")
+@extra("the kit's shell over a proposal shows markup in its text as words: a legend, the vendor in the picker, a bay's accepts; nothing runs, nothing loads")
 def check_add_shell_text(page, base):
     bad = []
     page.on("pageerror", lambda e: bad.append(f"shell: uncaught {e}"))
     asked = []
     page.on("request", lambda r: asked.append(r.url) if "pwned.invalid" in r.url else None)
-    legend = "<img src=x onerror=window.__p=1>"
     reply = add_fixture("reply/reply.md")
-    device = reply.split("```yaml\n", 1)[1].split("```", 1)[0]
-    old = "text: OVL-SW,"
-    if device.count(old) != 1:
-        return [f"shell: the fixture's legend {old!r} is not there once"]
-    device = device.replace(old, "text: '" + legend + "',")
+    device0 = reply.split("```yaml\n", 1)[1].split("```", 1)[0]
+
+    def changed(device, old, new):
+        if device.count(old) != 1:
+            bad.append(f"shell: the fixture's {old!r} is not there once")
+        return device.replace(old, new)
+
     page.set_viewport_size({"width": 1280, "height": 900})
     page.goto(f"{base}/add.html", wait_until="load")
     page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
-    # The whole reply, so the vendor PSU the device names comes with it.
-    page.fill("#deviceBox", reply.replace(reply.split("```yaml\n", 1)[1].split("```", 1)[0], device, 1))
-    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
-    try:
-        page.wait_for_selector("#addDrawn[data-drawn]", state="attached", timeout=READY_MS)
-    except Exception:
-        bad.append(f"shell: the proposal was not drawn: {page.text_content('#addDrawStatus')!r}")
-    got = page.evaluate("""async () => {
+
+    # Render the proposal through the page's kit, then mount the real
+    # createShell over its proposalDist (devices.json merges the proposal's
+    # entry, so the picker sees its manufacturer). `bay` selects that bay on
+    # its face, which opens its occupant menu.
+    MOUNT = """async ([text, bay]) => {
         const kit = await import('./site/add/kit.js');
         const {siteDist} = await import('./site/dist.js');
         const {createShell} = await import('./vendor/shell.js');
-        const files = [{box: 'device', path: document.getElementById('devicePath').textContent,
-                        text: document.getElementById('deviceBox').value},
+        const files = [{box: 'device', path: 'example/overlay-switch/device.yaml', text},
           ...[...document.querySelectorAll('#addFiles .add-file-box')].map(b =>
             ({box: b.dataset.box, path: b.dataset.path, text: b.querySelector('textarea').value}))];
-        const r = await kit.renderProposal(files);
-        const host = document.createElement('div');
-        host.id = 'shellHost';
+        let r;
+        try { r = await kit.renderProposal(files); } catch (e) { return {error: String(e?.message ?? e)}; }
+        document.getElementById('shellHost')?.remove();
+        const host = Object.assign(document.createElement('div'), {id: 'shellHost'});
         document.body.append(host);
         const shell = createShell({title: 'Proposal', dist: kit.proposalDist(r, await siteDist()), mount: host, device: r.device});
         await shell.ready;
-        await new Promise(ok => setTimeout(ok, 1000));
+        await new Promise(ok => setTimeout(ok, 800));
+        let occ = null;
+        if (bay) {
+          const view = host.querySelector('#view');
+          if (view && view.value !== 'rear') { view.value = 'rear'; view.dispatchEvent(new Event('change', {bubbles: true})); }
+          await new Promise(ok => setTimeout(ok, 800));
+          const row = [...host.querySelectorAll('#tree .node')].find(n => (n.dataset.path || '').split('/').pop() === bay);
+          if (row) shell.select(row.dataset.path, true);
+          await new Promise(ok => setTimeout(ok, 500));
+          occ = [...host.querySelectorAll('#occ option')].map(o => o.textContent);
+        }
         return {tree: host.querySelector('#tree')?.textContent ?? '',
-                imgs: host.querySelectorAll('#tree img, #crumb img, #inspect img').length};
-    }""")
-    if legend not in got["tree"]:
-        bad.append(f"shell: the tree does not show the legend as its words: {got['tree'][:200]!r}")
-    if got["imgs"]:
-        bad.append(f"shell: the legend became {got['imgs']} element(s) in the shell")
+                picker: [...host.querySelectorAll('select option, select optgroup')].map(o => o.label || o.textContent).join(' | '),
+                occ,
+                imgs: host.querySelectorAll('img').length};
+    }"""
+
+    # 1. A legend is its words.
+    legend = "<img src=x onerror=window.__p=1>"
+    page.fill("#deviceBox", reply)
+    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
+    got = page.evaluate(MOUNT, [changed(device0, "text: OVL-SW,", f"text: '{legend}',"), None])
+    if got.get("error"):
+        bad.append(f"shell: the legend proposal did not render: {got['error']}")
+    else:
+        if legend not in got["tree"]:
+            bad.append(f"shell: the tree does not show the legend as its words: {got['tree'][:200]!r}")
+        if got["imgs"]:
+            bad.append(f"shell: markup in the legend became {got['imgs']} element(s) in the shell")
+
+    # 2. A manufacturer is its words in the device picker (devsel.js), and a
+    #    bay's accepts are their words in its occupant menu (shell.js).
+    vendor = "<img src=x onerror=window.pwnVendor=1>"
+    accept = '"><img src=x onerror=window.pwnBay=1>'
+    dev = changed(device0, "manufacturer: Example\n", f"manufacturer: '{vendor}'\n")
+    dev = changed(dev, "accepts: [common/fan-module@1], default: common/fan-module@1",
+                  f"accepts: [common/fan-module@1, '{accept}'], default: common/fan-module@1")
+    # A fresh page: the shell keeps the merged device list it read first, so a
+    # second proposal in the same page would still show the first one's vendor.
+    ran1 = page.evaluate("[window.__p].map(v => v ?? null)")
+    page.goto(f"{base}/add.html", wait_until="load")
+    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
+    page.fill("#deviceBox", reply)
+    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
+    got = page.evaluate(MOUNT, [dev, "fan-1"])
+    if got.get("error"):
+        bad.append(f"shell: the vendor/accepts proposal did not render: {got['error']}")
+    else:
+        if vendor not in got["picker"]:
+            bad.append(f"shell: the device picker does not show the manufacturer as its words: {got['picker'][:200]!r}")
+        if not got["occ"] or not any(accept in o for o in got["occ"]):
+            bad.append(f"shell: the bay's occupant menu does not offer the accepts entry as its words: {got['occ']}")
+        if got["imgs"]:
+            bad.append(f"shell: markup in the proposal became {got['imgs']} element(s) in the shell")
+
     page.wait_for_timeout(500)
-    if page.evaluate("window.__p ?? null") is not None:
-        bad.append("shell: a legend's markup ran as script in the shell (window.__p set)")
+    ran = ran1 + page.evaluate("[window.pwnVendor, window.pwnBay].map(v => v ?? null)")
+    if any(v is not None for v in ran):
+        bad.append(f"shell: proposal text ran as script in the shell (__p, pwnVendor, pwnBay = {ran})")
     if asked:
         bad.append(f"shell: the proposal made the page load {sorted(set(asked))}")
     return bad
