@@ -85,10 +85,10 @@ function workerFor(opts) {
       pending.clear();
       WORKERS.delete(key);
     };
-    const call = (op, files) => new Promise((resolve, reject) => {
+    const call = (op, files, extra = {}) => new Promise((resolve, reject) => {
       const id = ++seq;
       pending.set(id, { resolve, reject });
-      w.postMessage({ id, op, files, engine: opts });
+      w.postMessage({ ...extra, id, op, files, engine: opts });
     });
     WORKERS.set(key, call);
   }
@@ -98,11 +98,11 @@ function workerFor(opts) {
 const useWorker = options => options.worker ?? IS_BROWSER;
 
 // ---- the local server: the presenter's fallback -------------------------------
-async function viaServer(server, files, route = 'lint', name = 'lintProposal') {
+async function viaServer(server, files, route = 'lint', name = 'lintProposal', extra = {}) {
   const r = await fetch(new URL(route, server.endsWith('/') ? server : `${server}/`), {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
-    body: JSON.stringify({ files }),
+    body: JSON.stringify({ ...extra, files }),
   });
   const body = await r.json().catch(() => null);
   if (!r.ok || !body || body.error) {
@@ -125,16 +125,21 @@ export async function warmUp(options = {}) {
 }
 
 // One call, through whichever tools the options name: `op` is the engine's
-// (and the worker's) operation, `route` the local server's.
-async function call(name, op, route, files, options) {
+// (and the worker's) operation, `route` the local server's. `extra` rides
+// along to both (renderProposal's `config`), and `local(engine)` is the op on
+// an engine on this thread when it is not the engine's own method.
+// Exported as `callTools` for the kit's own modules (proposal-render.js); not
+// part of the page's contract.
+async function call(name, op, route, files, options, extra = {}, local = e => e[op](files)) {
   checkFiles(files, name);
   const tools = options.tools ?? 'pyodide';
-  if (typeof tools === 'object' && tools.server) return viaServer(tools.server, files, route, name);
+  if (typeof tools === 'object' && tools.server) return viaServer(tools.server, files, route, name, extra);
   if (tools !== 'pyodide') throw new TypeError(`${name}: tools must be 'pyodide' or {server: url}, not ${JSON.stringify(tools)}`);
   const opts = engineOptions(options);
-  if (useWorker(options)) return workerFor(opts)(op, files);
-  return (await localEngine(opts))[op](files);
+  if (useWorker(options)) return workerFor(opts)(op, files, extra);
+  return local(await localEngine(opts));
 }
+export { call as callTools };
 
 /** Lint a proposal against the library at maturity `modelled`. A layout box
  *  is expanded first and linted as the device.yaml it becomes (#1950). */
@@ -153,3 +158,14 @@ export async function expandLayout(files, options = {}) {
 // index, no Python; it lives in its own module. The parts list format and the
 // parts answer shape are documented there.
 export { partsCheck, checkParts, parsePartsList, loadPartsLibrary, indexLibrary, GROUPS, SHARED_NAMESPACES } from './proposal-parts.js';
+
+// renderProposal (#1949) lives in its own module; see proposal-render.js.
+export { renderProposal, proposalDist } from './proposal-render.js';
+
+// THE PROMPTS (#1952): prompt 1 is written by the build; prompt 2 is assembled
+// from a parts answer, in plain JavaScript, in its own module.
+export { promptTwo, loadPrompts } from './proposal-prompts.js';
+
+// The box pairs a proposal's new vendor components need (#1953); see
+// proposal-components.js.
+export { componentBoxes } from './proposal-components.js';

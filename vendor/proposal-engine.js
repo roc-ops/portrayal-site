@@ -50,6 +50,17 @@ function refFolder(ref) {
   return m ? `${m[1]}/${m[2]}/v${m[3]}` : null;
 }
 
+/** The refs of a set's component and skin boxes, read off their paths. */
+function boxRefs(files) {
+  const refs = new Set();
+  for (const f of files) {
+    if (f.box !== 'component' && f.box !== 'skin') continue;
+    const m = /^(?:components\/)?([a-z0-9-]+)\/([a-z0-9-]+)\/v(\d+)\//.exec(String(f.path).replace(/^\/+/, ''));
+    if (m) refs.add(`${m[1]}/${m[2]}@${m[3]}`);
+  }
+  return [...refs];
+}
+
 async function loadPython(pyodideUrl) {
   const url = pyodideUrl || (IS_NODE ? 'pyodide' : PYODIDE_CDN);
   const { loadPyodide } = await import(url);
@@ -113,15 +124,21 @@ _facts = json.loads(open('/bundle/id-corpus-facts.json').read())
     }
   }
 
-  // Write the set, fetch what it reaches, and expand any layout box into the
-  // device.yaml it becomes (#1950), fetching again for what that names.
-  async function prepare(files) {
+  // Write the set as Python globals `_placed` (from `writer`, a Python
+  // function of (files, root)) and `_root`, fetch what it reaches, and expand
+  // any layout box into the device.yaml it becomes (#1950) as `_ex`, fetching
+  // again for what that names. Every op starts here.
+  async function prepare(files, writer = 'proposal.write') {
     // a fresh folder per check: lint's caches are cleared by proposal.reset(),
     // and a new path keeps the YAML cache from answering for an old text
     const root = `/work/p${++n}`;
     py.globals.set('_files_json', JSON.stringify(files));
     py.globals.set('_root', root);
-    py.runPython('_placed = proposal.write(json.loads(_files_json), _root)');
+    // THE LIBRARY WINS (ADR 0002, #1953): a component or skin box whose ref
+    // the library has is set aside by `write`, which looks for the library's
+    // copy on disk, so fetch those first
+    await Promise.all(boxRefs(files).filter(r => !tried.has(r)).map(fetchComponent));
+    py.runPython(`_placed = ${writer}(json.loads(_files_json), _root, ['${LIB}'])`);
     const resolve = async () => {
       for (;;) {
         const missing = JSON.parse(py.runPython(
@@ -134,6 +151,7 @@ _facts = json.loads(open('/bundle/id-corpus-facts.json').read())
     await resolve();
     py.runPython(`_ex = proposal_layout.expand_written(_placed, ['${LIB}'], 'spec/schemas', _root)`);
     await resolve();
+    return root;
   }
 
   async function lint(files) {
@@ -150,13 +168,14 @@ _facts = json.loads(open('/bundle/id-corpus-facts.json').read())
   }
 
   // ONE CHECK AT A TIME. A check awaits its fetches between Python calls, and
-  // two interleaved would share the Python globals above.
+  // two interleaved would share the Python globals above. `serial(fn)` is how
+  // another op (proposal-render.js) takes its turn.
   let queue = Promise.resolve();
-  const serial = fn => files => {
-    const run = queue.then(() => fn(files));
+  const serial = fn => (...args) => {
+    const run = queue.then(() => fn(...args));
     queue = run.catch(() => {});
     return run;
   };
 
-  return { lint: serial(lint), expand: serial(expand), library };
+  return { lint: serial(lint), expand: serial(expand), library, py, prepare, serial, lib: LIB };
 }
