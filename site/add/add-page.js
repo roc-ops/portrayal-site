@@ -4,7 +4,9 @@
 // site/add/model.js lays the results out (by box and line, errors first) and
 // writes the block a visitor pastes back to their assistant.
 import {lintProposal, expandLayout, warmUp} from './kit.js';
-import {groupProblems, errorsBlock, devicePath, boxOf, expandedMarks} from './model.js';
+import {groupProblems, errorsBlock, devicePath, boxOf, expandedMarks, deviceNames} from './model.js';
+import {zipEntries, zipName, requestUrl, cleanState} from './request.js';
+import {proposalZip} from './zip.js';
 import {ruleHref} from '../lintcodes.js';
 import {mountPartsPanel} from './parts-panel.js';
 import {drawProposal, clearDrawing} from './drawn-panel.js';
@@ -26,7 +28,8 @@ const el = (tag, attrs = {}, kids = []) => {
 const box = $('deviceBox'), drop = $('deviceDrop'), results = $('addResults');
 const status = t => { $('addStatus').textContent = t; };
 let vendors = null;
-let lastDevice = '';     // the device box's text before a reply was pasted over it
+let lastDevice = '';
+let sent = null;         // {files, expanded, result}: what the download and request are for     // the device box's text before a reply was pasted over it
 let errors = '';
 let run = 0;
 let timer = 0;
@@ -35,6 +38,36 @@ function ruleNode(rule) {
   return /^L\d+$/.test(rule) ? el('a', {class: 'add-rule mono', href: ruleHref(rule), text: rule})
     : el('span', {class: 'add-rule mono', text: rule});
 }
+
+// Download and request (#1954): for a clean proposal only, and otherwise off
+// with the reason.
+function showSend(r, files, expanded) {
+  const {clean, why} = cleanState(r);
+  sent = clean ? {files, expanded, result: r} : null;
+  $('addDownload').disabled = !clean;
+  const link = $('addRequest');
+  if (clean) {
+    const {vendor, model} = deviceNames(files[0].text, vendors);
+    link.href = requestUrl({vendor, model, library: r.library, zip: zipName(files)});
+    link.removeAttribute('aria-disabled');
+  } else {
+    link.removeAttribute('href');
+    link.setAttribute('aria-disabled', 'true');
+  }
+  $('addSendWhy').textContent = clean ? 'A clean proposal: it lints with no error at maturity modelled.' : why;
+  $('addSend').toggleAttribute('data-clean', clean);
+}
+
+$('addDownload').addEventListener('click', () => {
+  if (!sent) return;
+  const blob = new Blob([proposalZip(zipEntries(sent.files, sent.expanded))], {type: 'application/zip'});
+  const url = URL.createObjectURL(blob);
+  const a = Object.assign(document.createElement('a'), {href: url, download: zipName(sent.files)});
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+});
 
 function render(r) {
   const groups = groupProblems(r.problems);
@@ -164,6 +197,7 @@ async function check() {
     showExpanded(x);
     const r = await lintProposal(files);
     if (mine !== run) return;
+    showSend(r, files, x?.devices ?? []);
     render(r);
     // Drawn whatever lint found: a drawing shows a fault a message cannot.
     // A layout that did not expand has nothing to draw.

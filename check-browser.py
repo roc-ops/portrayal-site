@@ -3939,6 +3939,78 @@ def check_add_prompts(page, base):
     return bad
 
 
+@extra("add.html downloads a clean proposal as a zip laid out like the library and links the device-request form; both are off, with the reason, for a proposal with errors")
+def check_add_send(page, base):
+    import io
+    import zipfile
+    from urllib.parse import urlparse, parse_qs
+    bad = []
+    page.on("pageerror", lambda e: bad.append(f"send: uncaught {e}"))
+    fixtures = HERE / "tests" / "add" / "fixtures"
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(f"{base}/add.html", wait_until="load")
+    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
+
+    def paste(path):
+        page.fill("#deviceBox", (fixtures / path).read_text())
+        page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
+        return page.evaluate("""() => ({
+            clean: document.getElementById('addSend').hasAttribute('data-clean'),
+            off: document.getElementById('addDownload').disabled,
+            href: document.getElementById('addRequest').getAttribute('href'),
+            ariaOff: document.getElementById('addRequest').getAttribute('aria-disabled') === 'true',
+            why: document.getElementById('addSendWhy').textContent })""")
+
+    def download():
+        with page.expect_download(timeout=10000) as d:
+            page.click("#addDownload")
+        dl = d.value
+        with open(dl.path(), "rb") as f:
+            data = f.read()
+        z = zipfile.ZipFile(io.BytesIO(data))
+        return dl.suggested_filename, {n: z.read(n).decode() for n in z.namelist()}
+
+    got = paste("missing-component/device.yaml")
+    if got["clean"] or not got["off"] or got["href"] or not got["ariaOff"]:
+        bad.append(f"send: download or request is on for a proposal with errors: {got}")
+    if "error" not in got["why"] or "to fix first" not in got["why"]:
+        bad.append(f"send: no reason given for the actions being off: {got['why']!r}")
+
+    got = paste("all-in-library/device.yaml")
+    if not got["clean"] or got["off"] or not got["href"] or got["ariaOff"]:
+        return bad + [f"send: download or request is off for a clean proposal: {got}"]
+    q = parse_qs(urlparse(got["href"]).query)
+    if not got["href"].startswith("https://github.com/roc-ops/Portrayal/issues/new?") or q.get("template") != ["device-request.yml"]:
+        bad.append(f"send: the request does not open the device-request form: {got['href'][:120]}")
+    if q.get("device") != ["Juniper Networks EX3300-24T"]:
+        bad.append(f"send: the request fills in {q.get('device')}, not Juniper Networks EX3300-24T")
+    if "juniper-ex3300-24t-proposal.zip" not in (q.get("notes") or [""])[0]:
+        bad.append(f"send: the request does not ask for the zip: {q.get('notes')}")
+    name, files = download()
+    want = {"devices/juniper/ex3300-24t/device.yaml": (fixtures / "all-in-library" / "device.yaml").read_text()}
+    if name != "juniper-ex3300-24t-proposal.zip" or files != want:
+        bad.append(f"send: the download is {name} holding {sorted(files)}, not {sorted(want)} byte for byte")
+
+    got = paste("layout/layout.yaml")
+    if got["clean"]:
+        name, files = download()
+        if sorted(files) != ["devices/example/layout-switch/device.yaml", "devices/example/layout-switch/layout.yaml"]:
+            bad.append(f"send: a layout's download is {sorted(files)}, not the layout beside the device.yaml it became")
+    else:
+        bad.append(f"send: the clean layout fixture is not clean: {got['why']!r}")
+
+    got = paste("reply/reply.md")
+    if got["clean"]:
+        name, files = download()
+        want = ["components/example/psu-650w/v1/contract.yaml", "components/example/psu-650w/v1/skins/default.svg",
+                "devices/example/overlay-switch/device.yaml"]
+        if sorted(files) != want:
+            bad.append(f"send: the reply's download is {sorted(files)}, not {want}")
+    else:
+        bad.append(f"send: the reply fixture (device, contract, skin) is not clean: {got['why']!r}")
+    return bad
+
+
 @extra("configuredFace snapshots swaps/fields, immune to the caller mutating them before awaiting")
 def check_configured_face_snapshot(page, base):
     bad = []

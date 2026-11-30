@@ -109,6 +109,17 @@ export function expandedMarks(problems) {
 // The vendor is the one vendors.json names for the device's manufacturer (by
 // its display name, an aka, or its key), else the manufacturer as a slug, so a
 // new vendor still gets a path. 'device.yaml' (or 'layout.yaml') when the text does not say.
+// {vendor, model} for the device-request form (#1954): the vendor by the name
+// vendors.json displays for the manufacturer, else the manufacturer as
+// written; the model as written, else the device's name.
+export function deviceNames(text, vendorsIndex) {
+  const maker = topKey(text, 'manufacturer');
+  const want = maker.toLowerCase();
+  const hit = maker && Object.entries(vendorsIndex?.vendors ?? {}).find(([key, v]) =>
+    [key, v.display, ...(v.aka ?? [])].some(n => String(n ?? '').toLowerCase() === want));
+  return {vendor: hit ? (hit[1].display ?? hit[0]) : maker, model: topKey(text, 'model') || topKey(text, 'name')};
+}
+
 export function devicePath(text, vendorsIndex) {
   const name = topKey(text, 'name');
   const maker = topKey(text, 'manufacturer');
