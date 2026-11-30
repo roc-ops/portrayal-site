@@ -3663,7 +3663,7 @@ def check_add_layout(page, base):
               expanded: vis('addExpanded'),
               beside: !!(box && exp && exp.left >= box.right - 1 && exp.top < box.bottom && box.top < exp.bottom),
               expandedPath: document.getElementById('addExpandedPath')?.textContent ?? '',
-              ports: [...document.querySelectorAll('#addExpandedText li')].filter(li => /ref: common\/rj45-ganged-eth@1, id: port-\\d+/.test(li.textContent)).length,
+              ports: [...document.querySelectorAll('#addExpandedText li')].filter(li => /ref: common[/]rj45-ganged-eth@1, id: port-\\d+/.test(li.textContent)).length,
               marks: Object.fromEntries([...document.querySelectorAll('#addExpandedText li[data-mark]')].map(li => [li.dataset.line, li.dataset.mark])),
               groups: [...document.querySelectorAll('#addProblems .add-group')].map(g => ({
                 box: g.dataset.box, path: g.dataset.path,
@@ -3735,6 +3735,112 @@ def check_add_layout(page, base):
     got = shown()
     if got["expanded"] or got["name"] != "Device" or not got["path"].endswith("/device.yaml"):
         bad.append(f"layout: a device.yaml after a layout still reads as one: {got['name']!r} {got['path']!r} expanded={got['expanded']}")
+    return bad
+
+
+@extra("add.html draws the proposal: front and rear large, four faces small, each banded; 3D; a configuration switcher; a draft's missing faces")
+def check_add_drawn(page, base):
+    bad = []
+    page.on("pageerror", lambda e: bad.append(f"drawn: uncaught {e}"))
+    fixtures = HERE / "tests" / "add" / "fixtures" / "render"
+    band = "PROPOSAL, not reviewed"
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(f"{base}/add.html", wait_until="load")
+    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
+    if page.is_visible("#addDrawn"):
+        bad.append("drawn: a drawing shows before anything is pasted")
+
+    def drawn(config=None):
+        want = f"#addDrawn[data-drawn='{config}']" if config else "#addDrawn[data-drawn]"
+        try:
+            page.wait_for_selector(want, state="attached", timeout=READY_MS)
+        except Exception:
+            return f"drawn: nothing drawn{f' for {config}' if config else ''}: {page.text_content('#addDrawStatus')!r} / {page.text_content('#addStatus')!r}"
+        return None
+
+    def paste(name):
+        page.fill("#deviceBox", (fixtures / name / "device.yaml").read_text())
+        return drawn()
+
+    def shown():
+        return page.evaluate("""async () => {
+            const faces = async id => Promise.all([...document.querySelectorAll(`#${id} figure.add-face`)].map(async f => {
+              const img = f.querySelector('img'), a = f.querySelector('a[download]');
+              const text = a ? await (await fetch(a.href)).text() : '';
+              return {face: f.dataset.face, loaded: !!(img && img.complete && img.naturalWidth > 0),
+                      same: !!(img && a && img.src === a.href), name: a?.getAttribute('download') ?? null,
+                      banded: text.includes('PROPOSAL, not reviewed'), text};
+            }));
+            const stage = document.getElementById('add3d');
+            const canvas = stage?.querySelector('canvas');
+            return {
+              shown: !!document.getElementById('addDrawn')?.checkVisibility(),
+              large: await faces('addFacesLarge'), small: await faces('addFacesSmall'),
+              missing: document.getElementById('addMissing')?.checkVisibility() ? document.getElementById('addMissing').textContent : null,
+              configs: [...document.querySelectorAll('#addConfig option')].map(o => o.value),
+              picked: document.getElementById('addConfig')?.value ?? null,
+              switcher: !!document.getElementById('addConfigWrap')?.checkVisibility(),
+              device3d: stage?.dataset.device ?? null, config3d: stage?.dataset.config ?? null,
+              canvas: !!(canvas && canvas.width > 0 && canvas.height > 0),
+              label3d: document.getElementById('add3dLabel')?.checkVisibility() ? document.getElementById('add3dLabel').textContent : '',
+            };
+        }""")
+
+    miss = paste("two-configs")
+    if miss:
+        return bad + [miss]
+    got = shown()
+    if not got["shown"]:
+        bad.append("drawn: the drawing section is not visible")
+    if [f["face"] for f in got["large"]] != ["front", "rear"] or [f["face"] for f in got["small"]] != ["top", "bottom", "left", "right"]:
+        bad.append(f"drawn: faces laid out {[f['face'] for f in got['large']]} large, {[f['face'] for f in got['small']]} small")
+    for f in got["large"] + got["small"]:
+        if not (f["loaded"] and f["same"] and f["banded"]):
+            bad.append(f"drawn: the {f['face']} face is not shown and downloadable with its band: loaded={f['loaded']} same={f['same']} banded={f['banded']}")
+        if f["name"] != f"overlay-switch.base.{f['face']}.svg":
+            bad.append(f"drawn: the {f['face']} face downloads as {f['name']!r}")
+    if got["missing"] is not None:
+        bad.append(f"drawn: a six-face device shows a missing-faces notice: {got['missing']!r}")
+    if got["configs"] != ["base", "one-psu"] or got["picked"] != "base" or not got["switcher"]:
+        bad.append(f"drawn: the switcher offers {got['configs']} with {got['picked']!r} picked (visible={got['switcher']})")
+    if got["device3d"] != "overlay-switch" or got["config3d"] != "base" or not got["canvas"]:
+        bad.append(f"drawn: the 3D view did not load overlay-switch base: {got['device3d']!r} {got['config3d']!r} canvas={got['canvas']}")
+    if band not in got["label3d"]:
+        bad.append(f"drawn: the 3D view is not labelled a proposal: {got['label3d']!r}")
+    rear = next((f["text"] for f in got["large"] if f["face"] == "rear"), "")
+
+    page.evaluate("document.querySelector('#add3d canvas').dataset.firstViewer = '1'")
+    page.select_option("#addConfig", "one-psu")
+    miss = drawn("one-psu")
+    if miss:
+        return bad + [miss]
+    got = shown()
+    rear2 = next((f for f in got["large"] if f["face"] == "rear"), None)
+    if not rear2 or rear2["text"] == rear or not rear2["banded"] or rear2["name"] != "overlay-switch.one-psu.rear.svg":
+        bad.append("drawn: switching to one-psu did not redraw the rear (banded, named for one-psu)")
+    if got["config3d"] != "one-psu":
+        bad.append(f"drawn: the 3D view shows {got['config3d']!r} after switching to one-psu")
+    if not page.evaluate("!!document.querySelector('#add3d canvas[data-first-viewer]')"):
+        bad.append("drawn: switching configuration made a new 3D viewer instead of loading on the same one")
+
+    miss = paste("draft")
+    if miss:
+        return bad + [miss]
+    page.wait_for_function("document.getElementById('add3d').dataset.config === 'base'", timeout=READY_MS)
+    got = shown()
+    if [f["face"] for f in got["large"]] != ["front", "rear"] or got["small"]:
+        bad.append(f"drawn: the draft shows {[f['face'] for f in got['large'] + got['small']]}, not front and rear")
+    if not all(f["loaded"] and f["banded"] for f in got["large"]):
+        bad.append("drawn: the draft's front and rear are not shown with their band")
+    want = "Not yet modelled: these faces are missing: top, bottom, left and right."
+    if got["missing"] != want:
+        bad.append(f"drawn: the draft's notice is {got['missing']!r}, not {want!r}")
+    if got["switcher"]:
+        bad.append("drawn: a switcher shows for a device with one configuration")
+    if page.evaluate("!!document.querySelector('#add3d canvas[data-first-viewer]')"):
+        bad.append("drawn: new text kept the old 3D viewer; it is disposed and made again")
+    if not got["canvas"]:
+        bad.append("drawn: no 3D view for the draft")
     return bad
 
 

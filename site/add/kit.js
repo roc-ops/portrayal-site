@@ -25,6 +25,12 @@ export const lintProposal = (files, options = {}) => kit.lintProposal(files, wit
 // lintProposal expands a layout box itself; this is for showing the result.
 export const expandLayout = (files, options = {}) => kit.expandLayout(files, withBundle(options));
 
+// renderProposal(files, options) -> {device, config, configs, faces, missing,
+// dist, library} (#1949): the proposal drawn by the library's own renderer.
+// proposalDist(result, libraryDist) is the 3D viewer's dist over it.
+export const renderProposal = (files, options = {}) => kit.renderProposal(files, withBundle(options));
+export const proposalDist = kit.proposalDist;
+
 // The parts check (#1951) reads components.json, vendors.json and
 // standards.json from the build's dist folder, which here is assets/dist/.
 export const DIST_URL = new URL('../../assets/dist/', import.meta.url).href;

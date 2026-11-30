@@ -26,6 +26,12 @@
 <link rel="stylesheet" href="brand/tokens.css">
 <link rel="stylesheet" href="site/site.css">
 <link rel="stylesheet" href="site/add/add.css">
+<script type="importmap">
+{ "imports": {
+    "three": "./vendor/three/three.module.js",
+    "three/addons/": "./vendor/three/addons/"
+} }
+</script>
 </head>
 <body>
 
@@ -84,7 +90,7 @@
           which parts the library already has, which are new, and whether
           anything stops the device. Then paste the <code class="sc-code">device.yaml</code>
           (or the <code class="sc-code">layout.yaml</code> it is written as), or drop the file, and the page checks it with the library's own lint,
-          in your browser. Nothing is sent anywhere. Errors come first; copy
+          in your browser, and draws it. Nothing is sent anywhere. Errors come first; copy
           them back to the assistant, paste the file it sends again, and repeat
           until nothing is left to fix.
         </p>
@@ -150,6 +156,25 @@
             <ul></ul>
           </section>
         </div>
+
+        <section class="add-drawn" id="addDrawn" aria-labelledby="addDrawnHead" hidden>
+          <div class="add-drawn-head">
+            <h2 id="addDrawnHead">The proposal drawn</h2>
+            <label class="add-config" id="addConfigWrap" hidden>Configuration
+              <select id="addConfig"></select></label>
+          </div>
+          <p class="add-missing" id="addMissing" role="note" hidden></p>
+          <div class="add-faces add-faces-large" id="addFacesLarge"></div>
+          <div class="add-faces add-faces-small" id="addFacesSmall"></div>
+          <figure class="add-3d">
+            <figcaption class="add-3d-head">
+              <span class="add-band" id="add3dLabel">PROPOSAL, not reviewed</span>
+              <span class="add-3d-note">In 3D, from the same drawings. The band is not drawn on its faces.</span>
+            </figcaption>
+            <div class="add-3d-stage" id="add3d"></div>
+          </figure>
+          <p class="add-status mono" id="addDrawStatus" aria-live="polite"></p>
+        </section>
       </div>
     </div>
   </section>

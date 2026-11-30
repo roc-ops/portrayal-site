@@ -7,6 +7,7 @@ import {lintProposal, expandLayout, warmUp} from './kit.js';
 import {groupProblems, errorsBlock, devicePath, boxOf, expandedMarks} from './model.js';
 import {ruleHref} from '../lintcodes.js';
 import {mountPartsPanel} from './parts-panel.js';
+import {drawProposal, clearDrawing} from './drawn-panel.js';
 
 const $ = id => document.getElementById(id);
 const el = (tag, attrs = {}, kids = []) => {
@@ -102,6 +103,7 @@ async function check() {
   const mine = ++run;
   if (!text.trim()) {
     showExpanded(null);
+    clearDrawing();
     results.hidden = true;
     delete results.dataset.checked;
     status('Waiting for a device.yaml.');
@@ -117,12 +119,18 @@ async function check() {
     if (mine !== run) return;
     showExpanded(x);
     const r = await lintProposal(files);
-    if (mine === run) render(r);
+    if (mine !== run) return;
+    render(r);
+    // Drawn whatever lint found: a drawing shows a fault a message cannot.
+    // A layout that did not expand has nothing to draw.
+    if (kind === 'layout' && !x?.devices?.length) clearDrawing();
+    else drawProposal(files);
   } catch (e) {
     if (mine === run) {
       results.hidden = true;
       delete results.dataset.checked;
       showExpanded(null);
+      clearDrawing();
       status(`The check could not run: ${e?.message ?? e}`);
     }
   }
