@@ -4419,7 +4419,13 @@ def check_add_shell_text(page, base):
     # read naively it closed early and passed, and it hid every element.
     got4 = page.evaluate(MOUNT, [device0, None,
                                  "<style>[data-mode]{opacity:0}</style>"
-                                 "<style>:not([data-q=\")\"].state-a){opacity:0}</style>"])
+                                 "<style>:not([data-q=\")\"].state-a){opacity:0}</style>"
+                                 # An element inside a <style> (Portrayal ab918f1b2): the
+                                 # browser drops the child and reads '#deviceBox{opacity:0}'.
+                                 "<style>#deviceBox<g>.state-a</g>{opacity:0}</style>"
+                                 # A '/*' inside url() and a stray '*/' (Portrayal e7a70117e):
+                                 # read naively they comment out '#addStatus{opacity:0}'.
+                                 "<style>.state-a{fill:url(#a/*)} #addStatus{opacity:0} .state-b{fill:url(#*/b)}</style>"])
     if got4.get("error"):
         bad.append(f"shell: the styled-skin proposal did not render: {got4['error']}")
     page.wait_for_timeout(500)
@@ -4429,6 +4435,12 @@ def check_add_shell_text(page, base):
     opacity = page.evaluate("getComputedStyle(document.body).opacity")
     if opacity != "1":
         bad.append(f"shell: a face's <style> reached the page's body (opacity {opacity})")
+    opacity = page.evaluate("getComputedStyle(document.getElementById('deviceBox')).opacity")
+    if opacity != "1":
+        bad.append(f"shell: a face's <style> with an element inside reached #deviceBox (opacity {opacity})")
+    opacity = page.evaluate("getComputedStyle(document.getElementById('addStatus')).opacity")
+    if opacity != "1":
+        bad.append(f"shell: a face's <style> hiding a rule behind url(#a/*) reached #addStatus (opacity {opacity})")
 
     # 5. An UNPLACED component's state names are plain names too (Portrayal
     #    cfed19a31): a second vendor part, example/psu-x, that no device

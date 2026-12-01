@@ -51,19 +51,29 @@ const NOT = /:not\([^()\s>+~,]*\)/g;   // one compound: no combinator, no nestin
 const ATTRIBUTE = /\[\s*([\w-]+)\s*(?:[~|^$*]?=\s*(?:"[^"]*"|'[^']*'|[\w-]+)\s*)?\]/g;
 
 function stripComments(css) {
-  let out = '', i = 0;
+  let out = '', i = 0, depth = 0;
   const n = css.length;
   while (i < n) {
     const c = css[i];
     if (c === '"' || c === "'") {
       const j = css.indexOf(c, i + 1);
-      if (j < 0 || css.slice(i, j).includes('/*') || css.slice(i, j).includes('*/')) return null;
+      // CSS ends a string at a line break, so one that holds a break reads
+      // differently from here on in a browser
+      if (j < 0 || css.slice(i, j).includes('/*') || css.slice(i, j).includes('*/')
+          || /[\n\r\f]/.test(css.slice(i, j))) return null;
       out += css.slice(i, j + 1); i = j + 1;
     } else if (css.startsWith('/*', i)) {
+      // inside `url(` CSS reads `/*` as part of the address, not as a comment
+      if (depth) return null;
       const j = css.indexOf('*/', i + 2);
       if (j < 0) return null;
       i = j + 2;
-    } else { out += c; i++; }
+    } else if (css.startsWith('*/', i)) {
+      return null;
+    } else {
+      if (c === '(') depth++; else if (c === ')' && depth > 0) depth--;
+      out += c; i++;
+    }
   }
   return out;
 }
@@ -99,7 +109,9 @@ function declarations(body) {
 
 /** True when a <style>'s text could reach past its own drawing. */
 export function styleFault(text) {
-  const css = stripComments(String(text || '').replaceAll('<![CDATA[', '').replaceAll(']]>', ''));
+  if (String(text || '').includes('\uFEFF')) return true;
+  if (String(text || '').includes('<')) return true;
+  const css = stripComments(String(text || ''));
   if (css === null) return true;
   const n = css.length;
   let i = 0;
@@ -166,7 +178,10 @@ export function scrubSvg(root) {
     for (const c of [...(el.children || [])]) {
       const tag = String(c.localName || c.tagName || '').toLowerCase();
       if (DROP.has(tag) || LIVE_NS.has(c.namespaceURI)) { c.remove(); removed++; continue; }
-      if (tag === 'style' && (LOADS.test(c.textContent || '') || styleFault(c.textContent))) {
+      // a browser builds the sheet from a <style>'s own text and drops what a child
+      // element holds, so `#app<g>.state-a</g>{...}` reads as safe and applies `#app{...}`
+      if (tag === 'style' && ((c.children || []).length
+          || LOADS.test(c.textContent || '') || styleFault(c.textContent))) {
         c.textContent = ''; removed++;
       }
       walk(c);
