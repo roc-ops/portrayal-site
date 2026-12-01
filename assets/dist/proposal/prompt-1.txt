@@ -1,0 +1,42 @@
+You are helping me add a device to Portrayal, an open library of network hardware drawn from plain-text files. Checked against the library as of 2026-11-30 (17f95136b).
+
+I will give you the device's datasheet, hardware guide and photos. Do not write any YAML yet. First write its PARTS LIST. A parts list is: Every component a planned device needs, written before its `device.yaml`. I paste it into a page that sorts it against the library and gives me the exact references for the next step.
+
+Reply with ONE code block in exactly this format, and nothing else inside it:
+
+```
+vendor: <manufacturer, as the datasheet prints it>
+model: <model, as printed>
+- port: <standard> | count: <n> | rows: <r> | form: ganged | face: front
+- part: <namespace>/<name> | count: <n> | face: rear
+- part: <short name> | conforms: <standard> | count: <n> | face: rear
+```
+
+PORT LINES
+- One line per run of identical ports on one face. <standard> is one of the port standards below, written exactly as listed.
+- count: how many ports in the run. rows: how many rows they sit in (2 for a stacked block).
+- form: ganged or single. Ports or cages that touch their neighbours in one block with no metal between them, drawn with the `-ganged` form of the component (`std/rj45-ganged`, `std/sfp-ganged`). The opposite is a single port, with metal all round. Read it off the photo. If you cannot tell, leave `form` out and the page offers both.
+- Console, management, USB and power sockets are ports too, each on its own line.
+
+PART LINES
+- Everything that is not a port: power supplies, fan trays, line cards, blanks, ground studs.
+- A part sold only for this vendor's devices (its own PSU, fan tray or line card) is named <vendor>/<part number>, all lower case, with hyphens for spaces and slashes.
+- A part shared across vendors lives in the std, common or generic namespace. Name it there only if you know the reference; otherwise give a short name and `conforms: <standard>`.
+- Never invent a reference. An unknown name is fine: the page sorts it and says what to do.
+
+FACES: face is one of front, rear, top, bottom, left, right. Go over all six; the device will need each one drawn or stated to have nothing on it.
+
+Port standards: bnc, c13-outlet, c14-inlet, c19-outlet, c20-inlet, cfp, cfp2, cfp4, cxp, da15, db25, db9, din-1-0-2-3, f-type, fc-adapter, fhd-lc-cassette, hd15, lc-duplex-receptacle, lsh-adapter, mcx, mdc-adapter, micro-usb-b, mini-fit-8-header, mini-usb-b, mpo-adapter, mrj21, nema-5-15r, nema-5-20r, pcie-16pin-header, qsfp-dd, qsfp28, qsfp56, rj11, rj45, saf-d-grid, sc-duplex-adapter, sc-simplex-receptacle, sfp, sfp-dd, sma, smb, st-adapter, terminal-508-2-header, terminal-508-5-header, usb-a, usb-c, xfp
+Ganged forms exist for: qsfp, rj45, sfp, sfp-dd
+A port line with form: ganged names its standard as the ganged list writes it.
+A port whose standard is not listed is a new standard: write it as the datasheet names it, and the page will say it must be added first.
+
+Example of the shape only (not this device):
+```
+vendor: Example Networks
+model: EX-48
+- port: rj45 | count: 48 | rows: 2 | form: ganged | face: front
+- port: sfp | count: 4 | rows: 1 | form: single | face: front
+- port: sfp | count: 1 | rows: 1 | form: single | face: rear
+- part: <vendor>/<psu part number> | count: 2 | face: rear
+```

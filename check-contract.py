@@ -302,8 +302,17 @@ for mod, names in WANT.items():
 # thing that was already wrong.
 IMPORT = re.compile(r"""^\s*(?:import|export)\b[^'"]*from\s*['"]\./([\w.-]+\.js)['"]""",
                     re.M)
+# ...and the two ways a module reaches another at run time: a dynamic
+# import('./x.js') (marks.js loads gif.js so), and a worker or asset found
+# beside the module, new URL('./x.js', import.meta.url) (proposal.js starts
+# proposal-worker.js so, Portrayal #1948). Neither is a static import, and a
+# missing one fails only when the page first calls it.
+RUNTIME_IMPORT = re.compile(r"""\bimport\(\s*['"]\./([\w.-]+\.js)['"]\s*\)"""
+                            r"""|\bnew\s+URL\(\s*['"]\./([\w.-]+\.js)['"]\s*,\s*import\.meta\.url\s*\)""")
 for src in sorted(VENDOR.glob("*.js")):
-    for dep in sorted(set(IMPORT.findall(src.read_text()))):
+    text = src.read_text()
+    runtime = {a or b for a, b in RUNTIME_IMPORT.findall(text)}
+    for dep in sorted(set(IMPORT.findall(text)) | runtime):
         check((VENDOR / dep).exists(),
               f"vendor/{src.name} can resolve ./{dep}",
               "add it to the module list in refresh-assets.sh")
@@ -1321,12 +1330,14 @@ KIT_NOT_DOCUMENTED_YET = {
     "camera-fit": "the 3D viewer's opening view, fitted to the whole box; viewer3d uses it, and no recipe calls it on its own",
     "drawio": "draw.io export; the draw.io page (drawio.html) is where the site shows it, with no kit recipe yet",
     "section": "the 3D body of a housing that states chassis.section (kit 0.51.0); viewer3d builds it, and no recipe calls it on its own",
+    "svg-inert": "makes face SVG inert before the 3D viewer reads it as markup (Portrayal #1953 SECURITY); viewer3d uses it, and no recipe calls it on its own",
     "plan": "the plan outline of a housing that states chassis.plan-outline, cut against its section; plan-body and section use it, and no recipe calls it on its own",
     "plan-body": "the closed body a plan outline leaves, as welded faces; section builds the 3D mesh from it, and no recipe calls it on its own",
     "omnigraffle": "OmniGraffle export; shown on drawio.html#omnigraffle, with no kit recipe yet",
     "redirects": "a part the library replaced (kit 0.32.0): the Explorer lens hands it on so a saved rack keeps a replaced holder; the page has no recipe for it yet",
     "rack/ports": "the ports of what is seated in a bay, read from the catalogue (kit 0.23.0); the rack modules use it, and no page here calls it yet",
     "rack/frames": "rack products applied to a frame (Portrayal #1131): frame.apply and frame.customise run it; the Rack Builder uses it, and no recipe on this page calls it yet",
+    "proposal": "a proposal checked with the library's own tools in the browser (Portrayal #1946): the Add a device page (add.html) calls it through site/add/kit.js; no kit recipe yet",
     "housing": "what a viewer needs to show a box that opens (a base and a lid), with no three.js and no DOM; viewer3d uses it, and no recipe calls it on its own",
     "rack/view/view": "the kit's rack view modules (rack/view/*) are exported by the kit but refresh-assets.sh copies only rack/*.js, so they are not vendored here and no page imports them; no recipe yet",
     "rack/view/elevation": "a rack view module, exported by the kit and not vendored here (see rack/view/view); no recipe yet",
@@ -2803,6 +2814,28 @@ check(len(_skip_lines(_hr["default"][2], "node tests")) == 1 and len(_hr_notes) 
       "hooks/pre-push, run: each check left out is one `pre-push: skipped` line",
       f"{_hr_notes}")
 
+# ── THE ADD A DEVICE PAGE'S TOOLS (Portrayal #1948) ─────────────────────
+# /add checks a proposal with the library's own lint, in Pyodide, through the
+# vendored kit/proposal.js. That module reads the build's proposal bundle from
+# assets/dist/proposal/: tools.zip (the Python tools and schemas), library.json
+# (the date and commit the page names) and one JSON per component, fetched as a
+# proposal names them. Without any of the three every check fails, and only in
+# a browser; standards.json is what the parts check (#1951) reads.
+_pb = DIST / "proposal"
+try:
+    _pb_lib = json.loads((_pb / "library.json").read_text())
+except Exception as _e:
+    _pb_lib = {}
+check(re.fullmatch(r"\d{4}-\d{2}-\d{2}", str(_pb_lib.get("date"))) is not None and bool(_pb_lib.get("commit")),
+      "assets/dist/proposal/library.json names the library's date and commit",
+      f"{ {k: _pb_lib.get(k) for k in ('date', 'commit')} } - run ./refresh-assets.sh against a build with the proposal bundle")
+check((_pb / "tools.zip").is_file() and (_pb / "tools.zip").stat().st_size > 0,
+      "assets/dist/proposal/tools.zip, the Python tools /add runs, is vendored")
+_pb_comps = sum(1 for _ in (_pb / "components").rglob("*.json")) if (_pb / "components").is_dir() else 0
+check(_pb_comps >= 1000, f"assets/dist/proposal/components/ holds the library's components ({_pb_comps})",
+      "fewer than 1000: the bundle is partial")
+check((DIST / "standards.json").is_file(), "assets/dist/standards.json, the parts check's standards, is vendored")
+
 # ── THE LINT RULES PAGE (portrayal-site#159) ────────────────────────────
 # lint.html renders assets/dist/lint-rules.json, Portrayal's rule table
 # (Portrayal #952, format 1 in its docs/format-stability.md), and the schema
@@ -3066,7 +3099,7 @@ _first_faults = [m for bad, m in [
                      "add the page to PAGES, or name it in _FIRST_NOT_SWEPT with the reason"),
     (_first_gone, f"{_first_gone} named in PAGES or _FIRST_NOT_SWEPT but not on disk: remove the name"),
     (_first_unread, f"{_first_unread} read as empty"),
-    (len(_first_read) != 20, f"{len(_first_read)} pages read, 20 expected: a page was added or removed - bump the count here"),
+    (len(_first_read) != 21, f"{len(_first_read)} pages read, 21 expected: a page was added or removed - bump the count here"),
     (_first_found != sorted(_FIRST_PAGES) or len(_first_found) != 9,
      f"the pages that open on a device are not the 9 named: new {sorted(set(_first_found) - set(_FIRST_PAGES))}, "
      f"gone {sorted(set(_FIRST_PAGES) - set(_first_found))}. A new page: have it ask site/featured.js, add it to "

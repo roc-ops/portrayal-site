@@ -1,0 +1,263 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Portrayal — add a device</title>
+<meta name="description" content="Write a device for Portrayal with any chat assistant and check it in your browser: its parts against the library, the library's own lint by file and line, the drawings in 2D and 3D, and a zip to send in.">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="portrayal.dev">
+<meta property="og:url" content="https://portrayal.dev/add.html">
+<meta property="og:title" content="Portrayal — add a device">
+<meta property="og:description" content="Write a device for Portrayal with any chat assistant and check it in your browser: its parts against the library, the library's own lint by file and line, the drawings in 2D and 3D, and a zip to send in.">
+<meta property="og:image" content="https://portrayal.dev/brand/og-card.png">
+<meta property="og:image:width" content="1200">
+<meta property="og:image:height" content="630">
+<meta property="og:image:alt" content="An AS7726-32X faceplate compiled from its manifest, with a brass callout on port-12 reading qsfp28 · 100g · 4 lanes.">
+<meta name="twitter:card" content="summary_large_image">
+<meta name="twitter:site" content="@portrayaldev">
+<meta name="twitter:title" content="Portrayal — add a device">
+<meta name="twitter:description" content="Write a device for Portrayal with any chat assistant and check it in your browser: its parts against the library, the library's own lint by file and line, the drawings in 2D and 3D, and a zip to send in.">
+<meta name="twitter:image" content="https://portrayal.dev/brand/og-card.png">
+<link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="brand/tokens.css">
+<link rel="stylesheet" href="site/site.css">
+<link rel="stylesheet" href="site/add/add.css">
+<script type="importmap">
+{ "imports": {
+    "three": "./vendor/three/three.module.js",
+    "three/addons/": "./vendor/three/addons/"
+} }
+</script>
+</head>
+<body>
+
+<a class="skip" href="#deviceBox">Skip to the device box</a>
+
+<header class="masthead">
+  <div class="wrap masthead-in">
+    <a class="brand" href="index.html">
+      <img src="brand/portrayal-mark.svg" alt="" width="26" height="26">
+      <span class="brand-name">portrayal<span class="tld">.dev</span></span>
+    </a>
+    <nav class="masthead-nav">
+      <a href="index.html#showcase">Showcase</a>
+      <a href="explorer.html">Explorer</a>
+      <a href="rack.html">Rack Builder</a>
+      <a href="components.html">Components</a>
+    <a href="annotate.html">Annotate</a>
+      <details class="navmenu">
+        <summary>Export</summary>
+        <div class="navmenu-items">
+          <a href="exporter.html">DCIM export<span class="hint">NetBox &amp; Nautobot device types</span></a>
+          <a href="drawio.html">draw.io export<span class="hint">shape library and rack elevations</span></a>
+          <a href="drawio.html#omnigraffle">OmniGraffle export<span class="hint">stencils with named ports</span></a>
+        <a href="drawings.html">Drawings<span class="hint">the compiled SVGs, as a zip</span></a>
+        </div>
+      </details>
+      <details class="navmenu" data-docs>
+        <summary>Docs</summary>
+        <div class="navmenu-items">
+          <a href="schema.html">Schema<span class="hint">the manifest, component and listing contracts</span></a>
+          <a href="lint.html">Lint rules<span class="hint">what the linter checks, and why</span></a>
+          <a href="kit.html">Using the kit<span class="hint">2D, 3D and export in your own pages</span></a>
+          <a href="contribute.html">Contributing<span class="hint">add a device, request one, fix the tools</span></a>
+        </div>
+      </details>
+      <a class="gh" href="https://github.com/roc-ops/Portrayal">GitHub</a>
+      <a class="nav-sponsor" href="https://www.rocnetsupply.com/" aria-label="Sponsored by RocNet Supply">
+        <span class="nav-sponsor-label">Sponsored by</span>
+        <img class="on-dark" src="brand/sponsor/RocNet-Primary-Logo-white.svg" alt="" width="53" height="32">
+        <img class="on-light" src="brand/sponsor/RocNet-Primary-Logo.svg" alt="" width="53" height="32">
+      </a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="section" id="add-top" style="border-top:none">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">Add a device</p>
+        <h1 style="font-size:clamp(2rem,4.5vw,2.9rem);font-weight:800;letter-spacing:-0.04em">
+          Check a device your assistant wrote.
+        </h1>
+        <p class="sub">
+          Give your chat assistant prompt 1 and paste the parts list it writes:
+          the page says which parts the library already has, which are new,
+          and whether anything stops the device. Give it prompt 2, written from
+          that answer, and paste its whole reply: the page puts each file in its
+          box, checks the proposal with the library's own lint and draws it, in
+          your browser. Nothing is sent anywhere. Errors come first; copy them
+          back to the assistant, paste what it sends again, and repeat until
+          nothing is left to fix.
+        </p>
+      </div>
+
+      <div class="show add-shell">
+        <section class="prompt-step" id="prompt1" aria-labelledby="prompt1Head">
+          <div class="add-box-head">
+            <h2 class="add-box-name" id="prompt1Head">Prompt 1</h2>
+            <span class="add-box-path mono">step 1: give it to your assistant, with the device's photos or datasheet</span>
+          </div>
+          <p class="prompt-lead">Any chat assistant will do. It answers with a parts list; paste that below.</p>
+          <div class="add-actions">
+            <button type="button" class="add-copy" id="prompt1Copy" disabled>Copy prompt 1</button>
+            <span class="add-copy-note mono" id="prompt1Note" aria-live="polite">Loading prompt 1…</span>
+          </div>
+          <details class="prompt-read"><summary>Read prompt 1</summary><pre class="prompt-text mono" id="prompt1Text"></pre></details>
+        </section>
+
+        <section class="parts-panel" aria-labelledby="partsHead">
+          <label class="add-box" for="partsBox">
+            <span class="add-box-head">
+              <span class="add-box-name" id="partsHead">Parts list</span>
+              <span class="add-box-path mono">step 2: the assistant's answer to prompt 1</span>
+            </span>
+            <textarea id="partsBox" spellcheck="false" autocomplete="off" wrap="off" rows="8"
+              placeholder="Paste the parts list your assistant wrote: a vendor: line, a model: line, then one - port: or - part: line each."></textarea>
+          </label>
+          <p class="add-status mono" id="partsStatus" aria-live="polite">Waiting for a parts list.</p>
+          <div id="partsResults" hidden>
+            <p class="parts-stop" id="partsStop" role="alert" hidden></p>
+            <ul class="parts-counts" id="partsCounts"></ul>
+            <ul class="parts-flags" id="partsFlags"></ul>
+            <ol class="parts-lines" id="partsLines"></ol>
+          </div>
+          <section class="prompt-step" id="prompt2" aria-labelledby="prompt2Head" hidden>
+            <div class="add-box-head">
+              <h2 class="add-box-name" id="prompt2Head">Prompt 2</h2>
+              <span class="add-box-path mono">step 3: written from the answer above, for the same chat</span>
+            </div>
+            <p class="parts-stop" id="prompt2Stop" role="alert" hidden></p>
+            <p class="prompt-lead">It gives the assistant the exact parts to use and the rules for
+              writing the files. It replies with each file under a heading naming its box; paste the
+              whole reply into the device box below.</p>
+            <div class="add-actions">
+              <button type="button" class="add-copy" id="prompt2Copy">Copy prompt 2</button>
+              <span class="add-copy-note mono" id="prompt2Note" aria-live="polite"></span>
+            </div>
+            <details class="prompt-read"><summary>Read prompt 2</summary><pre class="prompt-text mono" id="prompt2Text"></pre></details>
+          </section>
+        </section>
+
+        <div class="add-pair" id="addPair">
+          <label class="add-box" id="deviceDrop" for="deviceBox">
+            <span class="add-box-head">
+              <span class="add-box-name" id="deviceBoxName">Device</span>
+              <span class="add-box-path mono" id="devicePath">device.yaml</span>
+            </span>
+            <textarea id="deviceBox" spellcheck="false" autocomplete="off" wrap="off" rows="14"
+              placeholder="Paste the assistant's whole reply here (each file under its ### box heading), or a device.yaml or layout.yaml, or drop the file on this box."></textarea>
+          </label>
+          <section class="add-box add-expanded" id="addExpanded" aria-labelledby="addExpandedHead" hidden>
+            <span class="add-box-head">
+              <span class="add-box-name" id="addExpandedHead">The device.yaml it became</span>
+              <span class="add-box-path mono" id="addExpandedPath"></span>
+            </span>
+            <p class="add-expanded-note">Your layout, expanded by the library's own
+              <code class="sc-code">expand.py</code>. Lint checks this file; each
+              finding on it is shown against the layout line that made it.</p>
+            <ul class="add-expanded-notes" id="addExpandedNotes"></ul>
+            <ol class="add-source mono" id="addExpandedText"></ol>
+          </section>
+        </div>
+        <div class="add-files" id="addFiles"></div>
+        <p class="add-pick">
+          <label class="add-file">or choose a file <input id="deviceFile" type="file" accept=".yaml,.yml,text/yaml,text/plain"></label>
+        </p>
+        <p class="add-status mono" id="addStatus" aria-live="polite">Waiting for a device.yaml.</p>
+
+        <div id="addResults" hidden>
+          <p class="add-band" id="addBand">PROPOSAL, not reviewed</p>
+          <p class="add-library mono" id="addLibrary"></p>
+          <div class="add-actions">
+            <button type="button" class="add-copy" id="addCopy">Copy errors for the assistant</button>
+            <span class="add-copy-note mono" id="addCopyNote" aria-live="polite"></span>
+          </div>
+          <section class="add-send" id="addSend" aria-labelledby="addSendHead">
+            <h2 id="addSendHead">Send it on</h2>
+            <p class="add-send-why" id="addSendWhy" aria-live="polite"></p>
+            <div class="add-actions">
+              <button type="button" class="add-copy" id="addDownload" disabled>Download proposal</button>
+              <a class="add-copy add-request" id="addRequest" aria-disabled="true" target="_blank" rel="noopener">Request this device</a>
+            </div>
+            <p class="add-send-note">The download is the files laid out as the library keeps them.
+              The request opens Portrayal's device-request form with the vendor and model filled in;
+              attach the zip there.</p>
+          </section>
+          <div id="addProblems"></div>
+          <section class="add-skipped" id="addSkipped">
+            <h2>Not checked here</h2>
+            <p>These rules need the whole library or its lock, so a clean result
+              here does not claim them. A maintainer runs them.</p>
+            <ul></ul>
+          </section>
+        </div>
+
+        <section class="add-drawn" id="addDrawn" aria-labelledby="addDrawnHead" hidden>
+          <div class="add-drawn-head">
+            <h2 id="addDrawnHead">The proposal drawn</h2>
+            <label class="add-config" id="addConfigWrap" hidden>Configuration
+              <select id="addConfig"></select></label>
+          </div>
+          <p class="add-missing" id="addMissing" role="note" hidden></p>
+          <div class="add-faces add-faces-large" id="addFacesLarge"></div>
+          <div class="add-faces add-faces-small" id="addFacesSmall"></div>
+          <figure class="add-3d">
+            <figcaption class="add-3d-head">
+              <span class="add-band" id="add3dLabel">PROPOSAL, not reviewed</span>
+              <span class="add-3d-note">In 3D, from the same drawings. The band is not drawn on its faces.</span>
+            </figcaption>
+            <p class="add-3d-skip" id="add3dSkip" role="note" hidden></p>
+            <div class="add-3d-stage" id="add3d"></div>
+          </figure>
+          <p class="add-status mono" id="addDrawStatus" aria-live="polite"></p>
+        </section>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap footer-in">
+    <div class="footer-brand">
+      <img src="brand/portrayal-mark-16.svg" alt="" width="16" height="16">
+      <span>portrayal<span class="tld">.dev</span></span>
+    </div>
+    <p>
+      The checks are Portrayal's own, Apache-2.0, and run in your browser.
+    </p>
+    <p class="footer-tools"><a href="schema.html">Schema</a> · <a href="lint.html">Lint rules</a> · <a href="kit.html">Using the kit</a> · <a href="contribute.html">Contributing</a></p>
+    <p><a href="https://github.com/roc-ops/Portrayal">github.com/roc-ops/Portrayal</a> · <a href="https://x.com/portrayaldev">@portrayaldev on X</a></p>
+    <a class="footer-sponsor" href="https://www.rocnetsupply.com/">
+      <img class="on-dark" src="brand/sponsor/RocNet-Primary-Logo-white.svg" alt="" width="60" height="36">
+      <img class="on-light" src="brand/sponsor/RocNet-Primary-Logo.svg" alt="" width="60" height="36">
+      <span>Sponsored by RocNet Supply</span>
+    </a>
+  </div>
+</footer>
+
+<script type="module" src="site/add/add-page.js"></script>
+<script>
+// Close the export menu on Escape or on a click outside it. <details> handles
+// opening, keyboard focus and the disclosure semantics on its own; these are the
+// two behaviors a nav menu needs that it does not give you.
+document.addEventListener('click', e => {
+  for (const d of document.querySelectorAll('details.navmenu[open]')) {
+    if (!d.contains(e.target)) d.open = false;
+  }
+});
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  for (const d of document.querySelectorAll('details.navmenu[open]')) {
+    d.open = false;
+    d.querySelector('summary')?.focus();
+  }
+});
+</script>
+</body>
+</html>
