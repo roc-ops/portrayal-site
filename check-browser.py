@@ -4415,13 +4415,20 @@ def check_add_shell_text(page, base):
     page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
     page.evaluate("() => { const b = Object.assign(document.createElement('button'), {id: 'modeProbe', textContent: '3D'});"
                   " b.dataset.mode = '3d'; document.body.append(b); }")
-    got4 = page.evaluate(MOUNT, [device0, None, "<style>[data-mode]{opacity:0}</style>"])
+    # Also a :not() whose attribute value hides a ')' (Portrayal 3975b08c3):
+    # read naively it closed early and passed, and it hid every element.
+    got4 = page.evaluate(MOUNT, [device0, None,
+                                 "<style>[data-mode]{opacity:0}</style>"
+                                 "<style>:not([data-q=\")\"].state-a){opacity:0}</style>"])
     if got4.get("error"):
         bad.append(f"shell: the styled-skin proposal did not render: {got4['error']}")
     page.wait_for_timeout(500)
     opacity = page.evaluate("getComputedStyle(document.getElementById('modeProbe')).opacity")
     if opacity != "1":
-        bad.append(f"shell: a skin's <style> reached the page's own [data-mode] button (opacity {opacity})")
+        bad.append(f"shell: a face's <style> reached the page's own [data-mode] button (opacity {opacity})")
+    opacity = page.evaluate("getComputedStyle(document.body).opacity")
+    if opacity != "1":
+        bad.append(f"shell: a face's <style> reached the page's body (opacity {opacity})")
 
     # 5. An UNPLACED component's state names are plain names too (Portrayal
     #    cfed19a31): a second vendor part, example/psu-x, that no device
