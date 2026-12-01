@@ -4303,7 +4303,10 @@ def check_add_shell_text(page, base):
     # createShell over its proposalDist (devices.json merges the proposal's
     # entry, so the picker sees its manufacturer). `bay` selects that bay on
     # its face, which opens its occupant menu.
-    MOUNT = """async ([text, bay]) => {
+    # `inject`, when given, is put into every face SVG of the build before the
+    # shell reads it: a face that got past render, so the kit's own last wall
+    # (svg-inert, in the shell) is what is tested.
+    MOUNT = """async ([text, bay, inject]) => {
         const kit = await import('./site/add/kit.js');
         const {siteDist} = await import('./site/dist.js');
         const {createShell} = await import('./vendor/shell.js');
@@ -4312,6 +4315,7 @@ def check_add_shell_text(page, base):
             ({box: b.dataset.box, path: b.dataset.path, text: b.querySelector('textarea').value}))];
         let r;
         try { r = await kit.renderProposal(files); } catch (e) { return {error: String(e?.message ?? e)}; }
+        if (inject) for (const k of Object.keys(r.dist)) if (k.endsWith('.svg')) r.dist[k] = r.dist[k].replace('</svg>', inject + '</svg>');
         document.getElementById('shellHost')?.remove();
         const host = Object.assign(document.createElement('div'), {id: 'shellHost'});
         document.body.append(host);
@@ -4338,7 +4342,7 @@ def check_add_shell_text(page, base):
     legend = "<img src=x onerror=window.__p=1>"
     page.fill("#deviceBox", reply)
     page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
-    got = page.evaluate(MOUNT, [changed(device0, "text: OVL-SW,", f"text: '{legend}',"), None])
+    got = page.evaluate(MOUNT, [changed(device0, "text: OVL-SW,", f"text: '{legend}',"), None, None])
     if got.get("error"):
         bad.append(f"shell: the legend proposal did not render: {got['error']}")
     else:
@@ -4361,7 +4365,7 @@ def check_add_shell_text(page, base):
     page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
     page.fill("#deviceBox", reply)
     page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
-    got = page.evaluate(MOUNT, [dev, "fan-1"])
+    got = page.evaluate(MOUNT, [dev, "fan-1", None])
     if got.get("error"):
         bad.append(f"shell: the vendor/accepts proposal did not render: {got['error']}")
     else:
@@ -4377,7 +4381,7 @@ def check_add_shell_text(page, base):
     #    whole page. Render refuses it; the page draws nothing and stays shown.
     hostile = "{id: sys, ref: common/led-dot@1, at: [424.0, 20.0], for: chassis, attrs: {role: system}, group: status, rel-pos: 1,\n           states: [{name: 'a,body{display:none}b', color: '#f00'}]}"
     dev3 = changed(device0, "{id: sys, ref: common/led-dot@1, at: [424.0, 20.0], for: chassis, attrs: {role: system}, group: status, rel-pos: 1}", hostile)
-    got3 = page.evaluate(MOUNT, [dev3, None])
+    got3 = page.evaluate(MOUNT, [dev3, None, None])
     if not got3.get("error"):
         bad.append("shell: render drew a placement whose state name is CSS; it must refuse it")
     # The shell styles the page it lands in (its body is a flex box), so here
@@ -4397,6 +4401,54 @@ def check_add_shell_text(page, base):
     shown = page.evaluate("getComputedStyle(document.body).display")
     if shown != "block":
         bad.append(f"shell: a state name restyled /add: body display is {shown!r}")
+
+    # 4. A face's <style> may not reach the page's own HTML (Portrayal
+    #    cfed19a31): '[data-mode]{opacity:0}' would hide Explorer's 2D/3D
+    #    mode buttons. The skin allowlist strips it from a pasted skin; and
+    #    put straight into the build's faces, svg-inert in the shell empties
+    #    it. Either way a [data-mode] button on the page stays visible.
+    page.goto(f"{base}/add.html", wait_until="load")
+    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
+    skin0 = reply.split("```svg\n", 1)[1].split("```", 1)[0]
+    styled = reply.replace(skin0, skin0.replace("</svg>", "  <style>[data-mode]{opacity:0}</style>\n</svg>", 1), 1)
+    page.fill("#deviceBox", styled)
+    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
+    page.evaluate("() => { const b = Object.assign(document.createElement('button'), {id: 'modeProbe', textContent: '3D'});"
+                  " b.dataset.mode = '3d'; document.body.append(b); }")
+    got4 = page.evaluate(MOUNT, [device0, None, "<style>[data-mode]{opacity:0}</style>"])
+    if got4.get("error"):
+        bad.append(f"shell: the styled-skin proposal did not render: {got4['error']}")
+    page.wait_for_timeout(500)
+    opacity = page.evaluate("getComputedStyle(document.getElementById('modeProbe')).opacity")
+    if opacity != "1":
+        bad.append(f"shell: a skin's <style> reached the page's own [data-mode] button (opacity {opacity})")
+
+    # 5. An UNPLACED component's state names are plain names too (Portrayal
+    #    cfed19a31): a second vendor part, example/psu-x, that no device
+    #    places, whose state name hides the page between two CSS-string
+    #    "comments". Render must refuse it; the page stays shown.
+    con0 = reply.split("### component box: example/psu-650w/v1/contract.yaml\n\n```yaml\n", 1)[1].split("```", 1)[0]
+    evil_state = "{name: 'a{fill:\"/*\"}body{display:none}.state-b{fill:\"*/\"}.state-c', color: '#22c55e'}"
+    con_x = con0.replace("name: psu-650w", "name: psu-x", 1)
+    if con_x.count("{name: ok, color: '#22c55e'}") != 1:
+        bad.append("shell: the fixture contract's 'ok' state is not there once")
+    con_x = con_x.replace("{name: ok, color: '#22c55e'}", evil_state, 1)
+    extra = (f"\n### component box: example/psu-x/v1/contract.yaml\n\n```yaml\n{con_x}```\n"
+             f"\n### skin box: example/psu-x/v1/skins/default.svg\n\n```svg\n{skin0}```\n")
+    page.goto(f"{base}/add.html", wait_until="load")
+    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
+    page.evaluate("text => { const box = document.getElementById('deviceBox'); box.value = text;"
+                  " box.dispatchEvent(new Event('input', {bubbles: true})); }", reply + extra)
+    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
+    filed = page.evaluate("[...document.querySelectorAll('#addFiles .add-file-box')].map(b => b.dataset.path).join(' ')")
+    if "example/psu-x/v1/contract.yaml" not in filed:
+        bad.append(f"shell: the unplaced component's box was not filled from the reply: {filed!r}")
+    got5 = page.evaluate(MOUNT, [device0, None, None])
+    if not got5.get("error"):
+        bad.append("shell: render drew a proposal whose unplaced component has a state name that is CSS; it must refuse it")
+    page.wait_for_timeout(1000)
+    if page.evaluate("getComputedStyle(document.body).display") == "none":
+        bad.append("shell: an unplaced component's state name hid the page")
 
     page.wait_for_timeout(500)
     ran = ran1
