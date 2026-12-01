@@ -4194,6 +4194,7 @@ def check_add_svg_safety(page, base):
             '  <img xmlns="http://www.w3.org/1999/xhtml" src="http://pwned.invalid/i.png"/>\n'
             '  <rect width="1" height="1" style="mask:URL(http://pwned.invalid/m.png)"/>\n'
             '  <rect width="1" height="1" style="mask-image:image-set(\'http://pwned.invalid/s.png\' 1x)"/>\n'
+            '  <style>body{display:none}</style>\n'
             '</svg>')
     asked = []
     page.on("request", lambda r: asked.append(r.url) if "pwned.invalid" in r.url else None)
@@ -4265,6 +4266,11 @@ def check_add_svg_safety(page, base):
         bad.append(f"svg: the pasted skin's script ran in the page (window.__pwned = {pwned()!r})")
     if asked:
         bad.append(f"svg: the pasted skin made the page load {sorted(set(asked))}")
+    # Page-wide CSS from a face (Portrayal a81a7ac22): the skin's <style> must
+    # never reach the page; the body is still shown.
+    shown = page.evaluate("getComputedStyle(document.body).display")
+    if shown != "block":
+        bad.append(f"svg: the pasted skin's <style> restyled the page: body display is {shown!r}")
     return bad
 
 
@@ -4366,8 +4372,34 @@ def check_add_shell_text(page, base):
         if got["imgs"]:
             bad.append(f"shell: markup in the proposal became {got['imgs']} element(s) in the shell")
 
+    # 3. A state name is a plain name (Portrayal a81a7ac22): one that is CSS
+    #    ('a,body{display:none}b') once went into a face's selector and hid the
+    #    whole page. Render refuses it; the page draws nothing and stays shown.
+    hostile = "{id: sys, ref: common/led-dot@1, at: [424.0, 20.0], for: chassis, attrs: {role: system}, group: status, rel-pos: 1,\n           states: [{name: 'a,body{display:none}b', color: '#f00'}]}"
+    dev3 = changed(device0, "{id: sys, ref: common/led-dot@1, at: [424.0, 20.0], for: chassis, attrs: {role: system}, group: status, rel-pos: 1}", hostile)
+    got3 = page.evaluate(MOUNT, [dev3, None])
+    if not got3.get("error"):
+        bad.append("shell: render drew a placement whose state name is CSS; it must refuse it")
+    # The shell styles the page it lands in (its body is a flex box), so here
+    # the body only has to be shown at all.
+    shown = page.evaluate("getComputedStyle(document.body).display")
+    if shown == "none":
+        bad.append("shell: a state name restyled the page through the shell: body display is 'none'")
+    # And through /add itself (faces as images, the 3D view), on a fresh page
+    # with no shell, pasted by script so a page this hides still reports.
+    ran1 += page.evaluate("[window.pwnVendor, window.pwnBay].map(v => v ?? null)")
+    page.goto(f"{base}/add.html", wait_until="load")
+    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
+    page.evaluate('''text => { const box = document.getElementById('deviceBox'); box.value = text;
+        box.dispatchEvent(new Event('input', {bubbles: true})); }''', reply.replace(device0, dev3, 1))
+    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
+    page.wait_for_timeout(1500)
+    shown = page.evaluate("getComputedStyle(document.body).display")
+    if shown != "block":
+        bad.append(f"shell: a state name restyled /add: body display is {shown!r}")
+
     page.wait_for_timeout(500)
-    ran = ran1 + page.evaluate("[window.pwnVendor, window.pwnBay].map(v => v ?? null)")
+    ran = ran1
     if any(v is not None for v in ran):
         bad.append(f"shell: proposal text ran as script in the shell (__p, pwnVendor, pwnBay = {ran})")
     if asked:
