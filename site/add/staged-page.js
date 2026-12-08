@@ -26,6 +26,9 @@ import {stageDrawing, withoutSilkscreen, faceBox} from './staged-drawing.js';
 const WHO = {person: 'You', agent: 'AI', review: 'Review', page: 'Page'};
 const FACTS = {'part-numbers': 'Part numbers', width: 'Width', height: 'Height', depth: 'Depth', 'rack-units': 'Rack units',
   weight: 'Weight', power: 'Power', airflow: 'Airflow'};
+const STATES = {approved: 'approved', open: 'open', review: 'waiting for your review', waiting: 'not started'};
+const CARRY_ON = 'You choose at this stage\'s review: approving it carries on.';
+const named = ids => ids.map(id => `the ${id} stage`).join(' and ');
 const cited = s => (s?.document ? `${s.document}, page ${s.page}${s.where ? `, ${s.where}` : ''}` : '');
 
 const store = browserStore();
@@ -159,6 +162,12 @@ function showFacts(view) {
   const stops = $('stagedStops');
   stops.replaceChildren(...src.stops.map(x => el('p', {'data-stop': x.id, text: x.says})));
   stops.hidden = !src.stops.length;
+  // and so is what the person is told and may carry on past: the library holds the device already
+  const notices = $('stagedNotices');
+  // the choice is made at the review of the stage that names the device; once made, it is not asked again
+  const choosing = !!view.stage?.tools.some(t => t.name === 'set_device');
+  notices.replaceChildren(...src.notices.map(x => el('p', {'data-notice': x.id, text: choosing ? `${x.says} ${CARRY_ON}` : x.says})));
+  notices.hidden = !src.notices.length;
   $('stagedDevice').textContent = d ? `${d.manufacturer} ${d.model}` : 'The device is not named yet.';
 }
 
@@ -170,6 +179,23 @@ function showStage(view) {
   head.dataset.state = s?.state ?? 'done';
   $('stagedStageTitle').textContent = s ? s.title : 'Every stage is approved';
   $('stagedStageSays').textContent = s ? s.produces : '';
+}
+
+// Every stage in order, with its state. An approved stage can be reopened, and
+// only by the person: the button is the one way in (Portrayal #1994).
+function showStages(view) {
+  $('stagedStages').replaceChildren(...view.stages.map(s => {
+    const parts = [el('span', {class: 'staged-stage-name', text: s.title}), el('span', {class: 'staged-stage-state', text: STATES[s.state]})];
+    if (s.state === 'approved') {
+      const b = el('button', {type: 'button', class: 'staged-link', 'data-reopen': s.id, text: 'Reopen', 'aria-label': `Reopen ${s.title}`});
+      b.addEventListener('click', () => {
+        const r = session.reopen(s.id);
+        $('stagedReopenWhy').textContent = r.ok ? '' : r.refused;
+      });
+      parts.push(b);
+    }
+    return el('li', {'data-stage': s.id, 'data-state': s.state}, parts);
+  }));
 }
 
 function showReview(view) {
@@ -184,6 +210,21 @@ function showReview(view) {
   $('stagedReviewShows').replaceChildren(...r.shows.map(x => el('li', {text: x.says})));
   $('stagedReviewFailures').replaceChildren(...r.failures.map(f =>
     el('li', {text: `${f.rule ?? f.check}${f.line ? ` line ${f.line}` : ''}: ${f.message}`})));
+  // what approving this review chooses: to carry on with a device the library already holds
+  const notices = r.notices ?? [];
+  $('stagedReviewNotices').replaceChildren(...notices.map(x => el('p', {'data-notice': x.id, text: `${x.says} Approving this stage is your choice to carry on.`})));
+  $('stagedReviewNotices').hidden = !notices.length;
+  // a reopened stage: the approved stages after it were kept, and their checks ran again
+  const later = r.later ?? [];
+  const back = later.filter(l => !l.passed).map(l => l.stage);
+  $('stagedReviewLaterSays').hidden = !later.length;
+  $('stagedReviewLaterSays').textContent = !later.length ? ''
+    : `The stages after this one were kept, and their checks were run again. ${back.length
+      ? `If you approve, ${named(back)} ${back.length > 1 ? 'come' : 'comes'} back to review, because ${back.length > 1 ? 'their' : 'its'} checks now fail.`
+      : 'They all still pass, so none comes back to review.'}`;
+  $('stagedReviewLater').replaceChildren(...later.map(l => el('li', {'data-stage': l.stage, 'data-passed': String(l.passed),
+    text: l.passed ? `The ${l.stage} stage still passes.`
+      : `The ${l.stage} stage now fails:\n${l.failures.map(f => `${f.rule ?? f.check}: ${f.message}`).join('\n')}`})));
   $('stagedApprove').disabled = !r.passed;
   if (box.hidden) { $('stagedNotes').value = ''; $('stagedReviewWhy').textContent = ''; }
   box.hidden = false;
@@ -212,6 +253,7 @@ function show(view) {
   $('stagedNotice').textContent = view.notice;
   $('stagedNotice').hidden = !view.notice;
   showStage(view);
+  showStages(view);
   showSources(view);
   showFacts(view);
   showReview(view);
