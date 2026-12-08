@@ -20,6 +20,10 @@
 //                         {type: 'verdict', stage, approved: true, next} or
 //                         {type: 'verdict', stage, approved: false, notes}
 //   s.say(text)           the agent's words, onto the page's chat
+//   s.note(text)          the connection's own words onto the chat, not the
+//                         agent's: a provider error, in plain words
+//   s.tools({all: true})  every tool the session can ever offer, for a
+//                         connection that has to declare its tools once
 //
 // A connection that has a chat of its own to carry (an API loop: the person's
 // words go in as user turns, the model's text comes out through say) uses next
@@ -229,7 +233,11 @@ export async function createSession({stages, lint, lintOptions, store, waitMs = 
       underlay = null;
       changed();
     },
-    tools({chat: withChat = false} = {}) {
+    tools({chat: withChat = false, all = false} = {}) {
+      // every tool this session can ever offer, whatever is open now: for a
+      // connection that must declare its tools once (call still refuses, in
+      // words, the ones that are not open)
+      if (all) return [...(withChat ? CHAT_TOOLS : []), ...stages.stages.flatMap(s => s.tools), SUBMIT_TOOL, ...UNDERLAY_TOOLS];
       const own = build ? build.tools() : [];
       return [...(withChat ? CHAT_TOOLS : []), ...(own.length ? [...own, SUBMIT_TOOL] : []), ...(underlay ? UNDERLAY_TOOLS : [])];
     },
@@ -246,6 +254,7 @@ export async function createSession({stages, lint, lintOptions, store, waitMs = 
     },
     next,
     say,
+    note(text) { chat.push({from: 'page', text: String(text)}); changed(); },
     person(text) {
       chat.push({from: 'person', text: String(text)});
       deliver({type: 'message', text: String(text)});

@@ -1,0 +1,325 @@
+// THE API KEY CONNECTION (Portrayal #1990, spec #1984): the visitor's own
+// Anthropic key, and the provider called straight from this page. It attaches
+// to the session (staged-session.js) and to nothing else: what the person does
+// comes from session.next, the model's tool calls go through session.call, and
+// its words go to the chat through session.say. Pure: no DOM and no storage of
+// its own (fetch and the two storages are handed in), so tests/add/ holds it
+// under Node with the provider's replies scripted.
+//
+//   const c = createApiConnection({session});
+//   c.connect(key)       start answering with this key
+//   c.disconnect()       stop; the conversation and anything unanswered are kept
+//   c.state()            {connected, busy, tokens: {input, output}}
+//   c.on(fn)             fn(state) after every change; returns the unsubscribe
+//   c.stop()             end for good (a test's tidy-up)
+//
+// WHAT THE MODEL IS GIVEN comes from the stage definition, through the
+// session: the open stage's title, what it produces, its checks and its
+// instructions (the guide's section, whole), and the tools' names,
+// descriptions and schemas. This file adds one thing of its own, FRAMING: the
+// guide was written for a checkout and names shell commands, and the model is
+// told that on the page the tools do that work.
+//
+// THE REQUEST NEVER CHANGES BEHIND THE MODEL. The provider ties a model's
+// thinking to the system prompt, the tool list and every earlier message, so
+// all three only ever grow at the end:
+//   - the system prompt is the framing, fixed;
+//   - the tools are every tool the session can ever offer, declared once
+//     (session.tools({all: true})). The session refuses, in words, a call to
+//     one that is not open, and the model is told which are open;
+//   - a stage's instructions arrive in a user turn when the stage opens.
+// That is also what lets the provider's cache hold the conversation so far.
+//
+// THE KEY is sent to PROVIDER and nowhere else: this file has no other
+// address in it, and the page's Content-Security-Policy allows no other.
+
+export const PROVIDER = 'https://api.anthropic.com/v1/messages';
+export const MODEL = 'claude-opus-5-5';
+const VERSION = '2026-10-21';
+// A request the provider's safety check declines is tried again, by the
+// provider, on the model it recommends for that kind of decline.
+const BETAS = 'server-side-fallback-2026-07-01';
+const MAX_TOKENS = 16000;
+const EFFORT = 'medium';
+// One answer from the person may take many tool calls; this many requests
+// with no word to the person is a loop, and it is stopped.
+const MAX_REQUESTS = 40;
+const RETRIES = 2;
+
+const FRAMING = `You are building a model of a piece of network hardware for Portrayal, an open library of hardware drawings, on Portrayal's "Add a device" web page. You work with one person, usually a network engineer and not a programmer. They watch the device being drawn as you build it.
+
+How the page works:
+- The device is built in stages. One stage is open at a time. The page gives you each stage's instructions when it opens, inside <stage> tags in a message marked as from the page.
+- You change the device only by calling the page's tools. Each stage has its own tools; a tool whose stage is not open is refused with a sentence that says why.
+- The stage instructions are a section of Portrayal's modelling guide, which was written for someone working in a checkout of the repository. Where it tells the reader to run shell commands, edit device.yaml, run the linter or build and look at a render, the page does that here: the tools write the file, the page draws it after every call, and the page runs the stage's checks when you submit. Never ask the person to run a command, open a file or install anything. Parts of the guide that need something this page does not give you yet can be left: say so in a sentence if it matters.
+- When the stage's work is done, call submit_stage_for_review. The page runs the checks. If they fail it tells you what failed: fix that and submit again. If a stage review opens, the person answers it on the page, and their verdict comes to you as the next message: an approval, or notes saying what is wrong.
+- Lines marked "[From the page]" are the page speaking, not the person.
+
+How to work:
+- Sizes and positions come from what the person tells you, from their documents, or from a tool's answer. Never estimate one from memory of a similar product. If you do not have a number, ask for it.
+- Everything you write is shown to the person in the page's chat. Keep it short and in plain words: what you did, with the numbers, or the one question you need answered. Millimetres unless they use something else.
+- When the person corrects something, make the change with a tool, say what changed, and submit the stage again if it was under review.`;
+
+class ProviderError extends Error {
+  constructor({status = 0, type = '', message = ''}) { super(message); this.status = status; this.type = type; }
+}
+
+// A provider error, in words for the person. Branches on the status and the
+// error type only; the provider's own sentence is quoted where it is the
+// useful part, never matched.
+export function plainError(e, model = MODEL) {
+  const quoted = e.message ? ` Anthropic said: "${e.message}"` : '';
+  const kept = ' Your message is kept: type anything to try again.';
+  if (!(e instanceof ProviderError)) return `Something went wrong on this page while talking to Anthropic: ${e.message}.${kept}`;
+  if (!e.status) return `This page could not reach Anthropic. Check your internet connection.${kept}`;
+  if (e.status === 401) return 'Anthropic did not accept the key. Check it and enter it again. Your message is kept and is sent as soon as a key works.';
+  if (e.status === 402) return `Anthropic says there is a billing problem on this key's account, such as no credit left.${quoted}${kept}`;
+  if (e.status === 403) return `This key is not allowed to do this.${quoted}${kept}`;
+  if (e.status === 404) return `This key's account cannot use the model ${model}.${quoted}`;
+  if (e.status === 429) return `Anthropic says this key has sent too much for now, or has reached its spending limit. Wait a minute.${kept}`;
+  if (e.status === 413) return `The conversation has grown too large for Anthropic to take.${quoted}`;
+  if (e.status === 529 || e.status >= 500) return `Anthropic is overloaded or having trouble right now. Wait a moment.${kept}`;
+  return `Anthropic could not take the request.${quoted}${kept}`;
+}
+
+const RETRIED = new Set([429, 500, 502, 503, 504, 529]);
+
+export function createApiConnection({session, fetch = globalThis.fetch.bind(globalThis), model = MODEL, waitMs, retryMs = 1000}) {
+  let key = null;
+  let ended = false;
+  let busy = false;
+  let owed = false;         // a user turn the model has not answered yet
+  let wake = null;          // the loop, asleep until a key is given
+  const tokens = {input: 0, output: 0};
+  const listeners = new Set();
+
+  // The conversation with the provider. It is this tab's only: after a
+  // reload a new one starts, and is told how the page stands.
+  let messages = [];
+  let tools = null;         // declared at the conversation's first request, then never changed
+  let about = null;         // the device this conversation is about
+  let briefed = null;       // the stage whose instructions the model was last given
+
+  const state = () => ({connected: key !== null, busy, tokens: {...tokens}});
+  const changed = () => { const s = state(); for (const fn of listeners) fn(s); };
+
+  // ---- what the page tells the model -------------------------------------------
+  function stageBrief(stage) {
+    return [
+      `<stage id="${stage.id}" title="${stage.title}">`,
+      `This stage produces: ${stage.produces}`,
+      `The page checks, when you submit: ${stage.checks.map(c => c.says).join(' ')}`,
+      `Tools open in this stage: ${session.tools().map(t => t.name).join(', ')}`,
+      'Instructions, from the modelling guide:',
+      stage.instructions,
+      '</stage>',
+    ].join('\n');
+  }
+
+  // How the page stands, for a conversation that is starting: a new device, or
+  // work already under way that this tab reloaded.
+  function opening(view, event) {
+    const d = view.device;
+    const lines = [`[From the page] The device is the ${d.manufacturer} ${d.model} (library path ${d.vendor}/${d.name}).`];
+    const earlier = view.chat.slice();
+    // the event being handed over now is the chat's last line; it is not "earlier"
+    if (event.type === 'message' && earlier.at(-1)?.from === 'person' && earlier.at(-1).text === event.text) earlier.pop();
+    if (event.type === 'verdict' && earlier.at(-1)?.from === 'review') earlier.pop();
+    if (earlier.length || view.files.length) {
+      lines.push('This work was already under way when you joined: you have no memory of it, so read how it stands.');
+      for (const f of view.files) lines.push(`<file path="${f.path}">\n${f.text}\n</file>`);
+      if (earlier.length) {
+        lines.push('<chat-so-far>', ...earlier.map(c => `${c.from === 'person' ? 'Person' : c.from === 'agent' ? 'AI' : 'Page'}: ${c.text}`), '</chat-so-far>');
+      }
+    }
+    return lines.join('\n');
+  }
+
+  function standing(view) {
+    if (view.stage?.state === 'open') { briefed = view.stage.id; return `[From the page] The open stage is "${view.stage.title}".\n${stageBrief(view.stage)}`; }
+    if (view.stage) return `[From the page] The "${view.stage.title}" stage is waiting for the person's stage review. Nothing can be changed until they answer it.`;
+    return '[From the page] Every stage this page has is approved. There is nothing more to build here yet.';
+  }
+
+  function eventWords(event, view) {
+    if (event.type === 'message') return event.text;
+    if (!event.approved) return `[From the page] The person did not approve the ${event.stage} stage, and it is open again. Their notes: ${event.notes}`;
+    return `[From the page] The person approved the ${event.stage} stage. `
+      + (view.stage ? `The next stage is "${view.stage.title}".` : 'Every stage this page has is now approved: there is nothing more to build here yet. Tell the person so, briefly.');
+  }
+
+  function userTurn(event) {
+    const view = session.view();
+    const device = JSON.stringify(view.device);
+    if (device !== about) {            // another device was started: another conversation
+      messages = [];
+      tools = null;
+      briefed = null;
+      about = device;
+    }
+    const content = [];
+    if (!messages.length) {
+      content.push({type: 'text', text: opening(view, event)});
+      if (!(event.type === 'verdict' && event.approved)) content.push({type: 'text', text: standing(view)});
+    }
+    content.push({type: 'text', text: eventWords(event, view)});
+    // a stage that has just opened brings its instructions with it
+    if (view.stage?.state === 'open' && view.stage.id !== briefed) {
+      briefed = view.stage.id;
+      content.push({type: 'text', text: `[From the page]\n${stageBrief(view.stage)}`});
+    }
+    return {role: 'user', content};
+  }
+
+  // ---- the provider ---------------------------------------------------------
+  async function post() {
+    let got;
+    try {
+      got = await fetch(PROVIDER, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'x-api-key': key,
+          'anthropic-version': VERSION,
+          'anthropic-beta': BETAS,
+          // the provider's own switch for a request made by a page with the visitor's key
+          'anthropic-dangerous-direct-browser-access': 'true',
+        },
+        body: JSON.stringify({
+          model,
+          max_tokens: MAX_TOKENS,
+          output_config: {effort: EFFORT},
+          fallbacks: 'default',
+          cache_control: {type: 'ephemeral'},
+          system: FRAMING,
+          tools,
+          messages,
+        }),
+      });
+    } catch (e) {
+      throw new ProviderError({message: e.message});
+    }
+    if (got.ok) return got.json();
+    const body = await got.json().catch(() => null);
+    throw new ProviderError({status: got.status, type: body?.error?.type, message: body?.error?.message});
+  }
+
+  // The provider asks for these to be tried again; anything else is the person's to see.
+  async function ask() {
+    for (let tries = 0; ; tries++) {
+      try {
+        return await post();
+      } catch (e) {
+        if (!(RETRIED.has(e.status) && tries < RETRIES)) throw e;
+        await new Promise(r => setTimeout(r, retryMs * 2 ** tries));
+      }
+    }
+  }
+
+  function count(usage) {
+    // with a fallback, each attempt is listed and the top level is only the last
+    for (const u of usage?.iterations?.length ? usage.iterations : [usage ?? {}]) {
+      tokens.input += (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
+      tokens.output += u.output_tokens ?? 0;
+    }
+  }
+
+  const answer = (use, value, bad = false) =>
+    ({type: 'tool_result', tool_use_id: use.id, content: typeof value === 'string' ? value : JSON.stringify(value), ...(bad ? {is_error: true} : {})});
+
+  // One turn: ask, run what the model calls, ask again, until it has nothing
+  // more to do before the person speaks.
+  async function turn() {
+    owed = false;
+    busy = true;
+    changed();
+    try {
+      tools ??= session.tools({all: true}).map(t => ({name: t.name, description: t.description, input_schema: t.inputSchema}));
+      for (let n = 0; ; n++) {
+        if (n === MAX_REQUESTS) {
+          session.note(`The AI made ${MAX_REQUESTS} requests without finishing, so it was stopped. Say what you want it to do next.`);
+          break;
+        }
+        const reply = await ask();
+        count(reply.usage);
+        changed();
+        const content = reply.content ?? [];
+        if (reply.stop_reason === 'refusal') {
+          session.note('Anthropic\'s safety check declined to answer that. Nothing was changed. Try saying it another way.');
+          break;
+        }
+        if (content.length) messages.push({role: 'assistant', content});
+        for (const b of content) if (b.type === 'text' && b.text.trim()) session.say(b.text.trim());
+        const uses = content.filter(b => b.type === 'tool_use');
+        if (reply.stop_reason === 'max_tokens') {
+          // a call that was cut off is not run, and is answered so the conversation can go on
+          if (uses.length) messages.push({role: 'user', content: uses.map(u => answer(u, 'Not run: your answer was cut off at the length limit before this call was complete.', true))});
+          session.note('The AI\'s answer was cut off at the length limit. Ask it to go on.');
+          break;
+        }
+        if (reply.stop_reason === 'pause_turn') continue;
+        if (!uses.length) break;
+        const results = [];
+        for (const u of uses) results.push(answer(u, await session.call(u.name, u.input)));
+        messages.push({role: 'user', content: results});
+      }
+    } catch (e) {
+      if (e.status === 401) { key = null; owed = true; }    // the turn waits for a key that works
+      session.note(plainError(e, model));
+    }
+    busy = false;
+    changed();
+  }
+
+  async function run() {
+    while (!ended) {
+      if (key === null) { await new Promise(r => { wake = r; }); continue; }
+      if (owed) { await turn(); continue; }
+      const event = await session.next(waitMs ? {timeoutMs: waitMs} : undefined);
+      if (ended) return;
+      if (event) { const said = userTurn(event); messages.push(said); owed = true; }   // userTurn may start a new conversation
+    }
+  }
+  run();
+
+  return {
+    connect(k) { key = String(k).trim(); wake?.(); wake = null; changed(); },
+    disconnect() { key = null; changed(); },
+    stop() { ended = true; key = null; wake?.(); },
+    state,
+    on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+  };
+}
+
+// WHERE THE KEY IS KEPT. By default in the tab's own storage: a reload of this
+// tab still has it, another tab and a later visit do not, and closing the tab
+// ends it. Only when the person asks is it kept on the device. One copy, in
+// one place. `tab` and `device` are the browser's sessionStorage and
+// localStorage; a browser that refuses them still holds the key in memory
+// while the page is open.
+const KEY_NAME = 'portrayal-add-anthropic-key';
+
+export function keyStore({tab, device}) {
+  let held = null;
+  const attempt = fn => { try { return fn(); } catch { return null; } };
+  return {
+    load() {
+      const here = attempt(() => tab.getItem(KEY_NAME));
+      if (here) return {key: here, remembered: false};
+      const kept = attempt(() => device.getItem(KEY_NAME));
+      if (kept) return {key: kept, remembered: true};
+      return held ? {key: held, remembered: false} : null;
+    },
+    save(key, {remember = false} = {}) {
+      const [to, from] = remember ? [device, tab] : [tab, device];
+      attempt(() => from.removeItem(KEY_NAME));
+      const stored = attempt(() => { to.setItem(KEY_NAME, key); return true; });
+      held = stored ? null : key;
+    },
+    forget() {
+      held = null;
+      attempt(() => tab.removeItem(KEY_NAME));
+      attempt(() => device.removeItem(KEY_NAME));
+    },
+  };
+}

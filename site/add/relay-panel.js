@@ -36,7 +36,8 @@ const link = createRelayLink({
   session,
   socket: (url, protocols) => new WebSocket(url, protocols),
   timers: {set: (fn, ms) => setTimeout(fn, ms), clear: id => clearTimeout(id)},
-  page: {origin: location.origin, url: here, title: document.title, tabId: tabId()},
+  // the tab's id is made when the relay is first told of it: a page whose switch is off stores nothing
+  page: {origin: location.origin, url: here, title: document.title, get tabId() { return tabId(); }},
   onState: show,
 });
 
@@ -66,12 +67,27 @@ const panel = el('section', {class: 'show staged-relay', id: 'stagedRelay', 'dat
   how,
 ]);
 
+// ONE AI AT A TIME. The API key connection (staged-api-panel.js, #1990) reads
+// the same chat, so two connections at once would each take half of what the
+// person types. Its panel shows its state as #stagedApi[data-connected]: while
+// that is true this switch stays off and says why.
+const API_ON = '#stagedApi[data-connected="true"]';
+const TAKEN = 'This page is connected with an API key. Forget the key there to use your subscription instead.';
+const taken = () => !!document.querySelector(API_ON);
+
 function show({state, says: words}) {
+  if (state === 'off' && taken()) words = TAKEN;
   panel.dataset.state = state;
   if (says.textContent !== words) says.textContent = words;   // only a change is announced
   says.hidden = !words;
   how.hidden = state === 'off' || state === 'connected';   // once the AI is here the command is out of the way
 }
+function yieldToKey() {
+  if (!taken()) { show(link.state()); return; }
+  box.checked = false;
+  if (link.state().state === 'off') show(link.state()); else link.off();
+}
+new MutationObserver(yieldToKey).observe(document.body, {subtree: true, attributes: true, attributeFilter: ['data-connected']});
 
 copy.addEventListener('click', async () => {
   try {
@@ -84,6 +100,7 @@ copy.addEventListener('click', async () => {
   }
 });
 box.addEventListener('change', () => {
+  if (box.checked && taken()) { yieldToKey(); return; }
   store.set(PREF, box.checked ? 'on' : 'off');
   if (box.checked) link.on(); else link.off();
 });
@@ -91,4 +108,4 @@ box.addEventListener('change', () => {
 document.head.append(el('link', {rel: 'stylesheet', href: new URL('./relay-panel.css', import.meta.url).href}));
 $('stagedNotice').after(panel);
 show(link.state());
-if (store.get(PREF) === 'on') { box.checked = true; link.on(); }
+if (store.get(PREF) === 'on' && !taken()) { box.checked = true; link.on(); }
