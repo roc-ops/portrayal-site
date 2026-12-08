@@ -1,0 +1,40 @@
+<!doctype html><meta charset="utf-8"><title>PROTOTYPE relay chat</title>
+<style>body{font:14px system-ui;margin:16px;display:grid;grid-template-columns:1fr 1fr;gap:16px}
+#log div{margin:4px 0;padding:4px 8px;border-radius:6px}.you{background:#dbeafe}.ai{background:#e5e7eb}.sys{color:#777;font-size:12px}
+svg{border:1px solid #999;width:100%;background:#fafafa}pre{background:#f3f4f6;padding:8px;font-size:12px}</style>
+<div><h3>PROTOTYPE: type here, the desktop AI answers here</h3>
+<div id="log"></div>
+<form id="f"><input id="msg" size="50" placeholder="message"><button>Send</button></form>
+<p><button id="approve" disabled>Approve stage</button> <span id="st"></span></p></div>
+<div><svg id="v" viewBox="-10 -10 500 80"><rect id="p" x="0" y="0" width="0" height="0" fill="#9a9ea3"/></svg><pre id="state"></pre></div>
+<script src="vendor/mcp-b/global.js"></script>
+<script src="vendor/mcp-b/embed.js"></script>
+<script>
+const S={stage:'panel',panel:null,review:null,calls:[],waits:0,queue:[]};window.S=S;
+let waiter=null,reviewer=null;
+const $=id=>document.getElementById(id);
+const show=()=>{$('state').textContent=JSON.stringify({stage:S.stage,panel:S.panel,review:S.review,waits:S.waits,queued:S.queue.length,calls:S.calls.slice(-8)},null,1);
+ if(S.panel){$('p').setAttribute('width',S.panel.w);$('p').setAttribute('height',S.panel.h);} $('approve').disabled=!reviewer;};
+const add=(c,t)=>{const d=document.createElement('div');d.className=c;d.textContent=t;$('log').append(d);};
+const ok=t=>({content:[{type:'text',text:t}]});
+const note=n=>{S.calls.push(n+' '+new Date().toISOString().slice(11,19));show();};
+function deliver(text){ if(reviewer){const r=reviewer;reviewer=null;S.review='changes asked';r(ok('NOT APPROVED. The person says: '+text));show();return;}
+ if(waiter){const w=waiter;waiter=null;w(ok(text));}else S.queue.push(text);show();}
+$('f').onsubmit=e=>{e.preventDefault();const t=$('msg').value.trim();if(!t)return;$('msg').value='';add('you',t);deliver(t);};
+$('approve').onclick=()=>{const r=reviewer;reviewer=null;S.review='approved';S.stage='done';add('sys','stage approved');r(ok('APPROVED. The panel stage is finished. Call wait_for_person again.'));show();};
+const WAIT=+new URLSearchParams(location.search).get('wait')||50;
+const tools=[
+ {name:'wait_for_person',description:'Wait for the next message the person types on the page. Returns their text. If nobody has typed yet it returns NOTHING_YET: call it again straight away. Never answer in your own chat; the person only sees the page.',
+  inputSchema:{type:'object',properties:{}},execute:()=>{S.waits++;note('wait_for_person');if(S.queue.length)return ok(S.queue.shift());
+   return new Promise(res=>{waiter=res;setTimeout(()=>{if(waiter===res){waiter=null;res(ok('NOTHING_YET'));}},WAIT*1000);});}},
+ {name:'say',description:'Show a message to the person on the page. This is the only way they see what you say.',
+  inputSchema:{type:'object',properties:{text:{type:'string'}},required:['text']},execute:a=>{note('say');add('ai',a.text);return ok('shown');}},
+ {name:'set_panel',description:'Set the faceplate panel size in millimetres. The page redraws it.',
+  inputSchema:{type:'object',properties:{w:{type:'number'},h:{type:'number'}},required:['w','h']},execute:a=>{note(`set_panel ${a.w}x${a.h}`);
+   if(S.stage!=='panel')return {content:[{type:'text',text:'REFUSED: the panel stage is approved and closed.'}],isError:true};S.panel={w:a.w,h:a.h};show();return ok(`panel is ${a.w} by ${a.h} mm`);}},
+ {name:'submit_stage_for_review',description:'Ask the person to review the panel stage. Waits for their verdict: APPROVED, or NOT APPROVED with what to change. If it returns NOTHING_YET call it again.',
+  inputSchema:{type:'object',properties:{}},execute:()=>{note('submit_stage_for_review');S.review='waiting';add('sys','stage is waiting for your review: approve, or type what is wrong');
+   return new Promise(res=>{reviewer=res;show();setTimeout(()=>{if(reviewer===res){reviewer=null;res(ok('NOTHING_YET'));show();}},WAIT*1000);});}},
+];
+(async()=>{const mc=document.modelContext??navigator.modelContext;for(const t of tools)await mc.registerTool(t);$('st').textContent='tools registered, wait '+WAIT+'s';show();})();
+</script>
