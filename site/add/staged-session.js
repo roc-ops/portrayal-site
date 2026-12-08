@@ -35,8 +35,12 @@
 //
 // FOR THE PAGE
 //   s.on(fn)              fn(view) after every change; returns the unsubscribe
-//   s.view()              {notice, device, stage, review, actions, files,
-//                         sources, underlay, told, chat}. `review` is the kit's
+//   s.view()              {notice, work, device, stage, review, actions, files,
+//                         sources, underlay, told, chat}. `work` is a number
+//                         that changes only when the person starts over: a
+//                         connection keeps one conversation per work. `device`
+//                         is not that: it goes from null to a name in the
+//                         middle of a work, and may be corrected. `review` is the kit's
 //                         open stage review or null, and is the only thing the
 //                         page shows a review from. `sources` is the kit's
 //                         build.sources(): the facts, the gaps, the figure, the
@@ -212,10 +216,11 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
 
   let notice = '';
   let held = false;       // the store holds work this page could not reopen
+  let work = 1;           // which work this is: it changes only when the person starts over
   let saving = Promise.resolve();
   function save() {
     if (held) return;       // work that could not be reopened stays as it was saved
-    const doc = {format: 2, record: build.record(), chat: chat.map(c => ({...c})), inbox: inbox.map(e => ({...e})), told: {...told}};
+    const doc = {format: 2, record: build.record(), chat: chat.map(c => ({...c})), inbox: inbox.map(e => ({...e})), told: {...told}, work};
     saving = saving.then(() => store.save(doc)).catch(e => { notice = `This work could not be saved in the browser: ${e.message}`; });
   }
 
@@ -227,6 +232,7 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
       chat.push(...(saved.chat ?? []));
       inbox.push(...(saved.inbox ?? []));
       Object.assign(told, saved.told);
+      work = saved.work ?? 1;
     } catch (e) {
       held = true;
       notice = `The work saved in this browser could not be reopened: ${e.message}. It stays saved until you start a new device.`;
@@ -238,6 +244,7 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
     const f = sources.figure;
     return {
       notice,
+      work,
       device: build.record().device,
       stage: build.stage(),
       review: build.review(),
@@ -255,6 +262,7 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
   return {
     async startOver() {
       build = createStagedBuild(options);
+      work += 1;
       held = false;
       notice = '';
       chat.length = 0;
