@@ -23,7 +23,7 @@ import {browserStore} from './staged-store.js';
 import {createSources} from './staged-sources.js';
 import {stageDrawing, withoutSilkscreen, faceBox} from './staged-drawing.js';
 
-const WHO = {person: 'You', agent: 'AI', review: 'Review'};
+const WHO = {person: 'You', agent: 'AI', review: 'Review', page: 'Page'};
 const FACTS = {'part-numbers': 'Part numbers', width: 'Width', height: 'Height', depth: 'Depth', 'rack-units': 'Rack units',
   weight: 'Weight', power: 'Power', airflow: 'Airflow'};
 const cited = s => (s?.document ? `${s.document}, page ${s.page}${s.where ? `, ${s.where}` : ''}` : '');

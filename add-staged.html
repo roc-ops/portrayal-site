@@ -8,8 +8,10 @@
      own refusal to send it anywhere: the page may ask this site for its static
      files and the Pyodide CDN for the Python runtime the checks run in, and
      nothing else. The connection tickets (Portrayal #1990, #1991) add the one
-     address each of them calls. -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' blob: data:; font-src 'self' blob: data: https://fonts.gstatic.com; worker-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net; form-action 'none'">
+     address each of them calls: api.anthropic.com is the API key connection's
+     (#1990), which sends the visitor's key and their chat there and nowhere
+     else. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' blob: data:; font-src 'self' blob: data: https://fonts.gstatic.com; worker-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net https://api.anthropic.com; form-action 'none'">
 <title>Portrayal — add a device, in stages</title>
 <!--
   ADD A DEVICE, STAGED (Portrayal #1989, spec #1984). A temporary address: the
@@ -183,6 +185,7 @@
 </footer>
 
 <script type="module" src="site/add/staged-page.js"></script>
+<script type="module" src="site/add/staged-api-panel.js"></script>
 <script>
 // Close the export menu on Escape or on a click outside it. <details> handles
 // opening, keyboard focus and the disclosure semantics on its own; these are the
