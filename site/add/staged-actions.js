@@ -21,7 +21,7 @@ const CALLS = {
   set_fact: a => ({words: `${a.fact} is ${a.value}`, detail: cited(a), change: null}),
   set_gap: a => ({words: `${a.fact} was not found`, detail: a.note ?? '', change: null}),
   choose_figure(a, r) {
-    return {words: [page(a), a.figure, a.view].filter(Boolean).join(', '),
+    return {words: [page(a), a.figure, a.view].filter(Boolean).join(', ') + (r.face === 'rear' ? ', for the rear face' : ''),
             detail: [`${r.figure.width} x ${r.figure.height} px`, r.say].filter(Boolean).join('\n'), change: null};
   },
   no_figure: (a, r) => ({words: 'there is no face-on figure', detail: r.unchecked ?? '', change: null}),
@@ -64,7 +64,7 @@ const CALLS = {
     detail: openings(r), change: {face: r.face, box: r.box}}),
   move_cutouts: (a, r) => ({words: `${r.ids.join(', ')} moved ${a.dx ?? 0} mm right, ${a.dy ?? 0} mm down`, detail: openings(r), change: {face: r.face, box: r.box}}),
   remove_cutouts: (a, r) => ({words: r.ids.join(', '), detail: openings(r), change: null}),
-  no_cutouts: (a, r) => ({words: 'the front face has no opening', detail: r.reason ?? '', change: null}),
+  no_cutouts: (a, r) => ({words: `the ${r.face ?? 'front'} face has no opening`, detail: r.reason ?? '', change: null}),
 
   set_legend(a, r) {
     const l = r.legend;
@@ -98,6 +98,23 @@ const CALLS = {
   fill_cutouts: (a, r) => ({words: `${r.ref} in ${span(r.ids, ' and ')}`, detail: placed(r), change: outlined(r)}),
   move_components: (a, r) => ({words: `${r.ids.join(', ')} moved ${a.dx ?? 0} mm right, ${a.dy ?? 0} mm down`, detail: placed(r), change: outlined(r)}),
   remove_components: (a, r) => ({words: r.ids.join(', '), detail: placed(r), change: null}),
+
+  // the rear's bays, the other four faces and the audit (Portrayal #1996)
+  set_bay(a, r) {
+    const b = r.bay;
+    return {words: `${b.id}, ${b.size.w} x ${b.size.h} mm at ${b.at[0]}, ${b.at[1]}, ${b.default ? `with ${b.default} in it` : `empty, takes ${b.accepts.join(' or ')}`}`,
+            detail: placed(r), change: outlined(r)};
+  },
+  state_face: (a, r) => ({words: `the ${r.face} face, ${r.size.w} x ${r.size.h} mm, nothing documented on it`, detail: r.empty ?? '', change: null}),
+  leave_face_out: (a, r) => ({words: `the ${r.face} face is left out (${r.leftOut.reason})`,
+                              detail: `${r.leftOut.note}\nWanted: ${r.leftOut.wanted}`, change: null}),
+  cite_ports: (a, r) => ({
+    words: `${span(r.ids)} on the ${r.face} face, from ${cited(r.source)}`,
+    detail: r.left ? `${plural(r.left, 'port')} still ${r.left === 1 ? 'has' : 'have'} no source named.` : 'Every port is named beside a source.', change: null}),
+  finish_proposal: (a, r) => ({
+    words: `finished as ${r.maturity}`,
+    detail: [r.missing.length ? `Missing: ${r.missing.join(' ')}` : null, ...r.unchecked.map(u => `The ${u.face} face. ${u.says}`)].filter(Boolean).join('\n'),
+    change: null}),
 };
 const owned = v => (Array.isArray(v) ? v : [v]).map(o => (o === 'chassis' ? 'the whole unit' : o)).join(' and ');
 // a run of ids, first to last; two are joined as they are

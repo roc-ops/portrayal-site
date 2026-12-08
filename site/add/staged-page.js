@@ -20,18 +20,32 @@
 // (staged-review.js): the ears and the kits, every opening, every legend,
 // every part. The drawing stays the page's one drawing.
 //
+// THE DRAWING SHOWS ONE FACE (Portrayal #1996). The rear is built after the
+// front, by the same stages, with a figure of its own. The drawing follows the
+// open stage to its face, and the Front and Rear buttons let the person look
+// at the other one. A click on an action, a part to point at and the figure
+// under the model are all of the face shown.
+//
+// THE AUDIT IS SHOWN UNDER THE DRAWING. Its review lists every port by name
+// beside its source (the review's own table), and this page puts each built
+// face beside its source, cut to the same millimetres, and the device in 3D,
+// in the viewer the Add a device page already uses. The faces are images of
+// blobs, as the drawing's model is.
+//
 // AN AGENT CONNECTION ATTACHES TO THE SESSION, not to this file: `ready`
 // resolves to {session}, and a connection module (the API key, #1990; the
 // relay, #1991) takes the session from there. window.addStaged is the same
 // object, for the browser check's stand-in agent and for trying a call from
 // the console.
 import {$, el} from './dom.js';
-import {loadStages, lintProposal, renderProposal, partsCheck, partsLibrary, warmUp, DIST_URL} from './kit.js';
+import {loadStages, lintProposal, renderProposal, proposalDist, partsCheck, partsLibrary, warmUp, DIST_URL} from './kit.js';
 import {createSession, knownDevice, libraryPart} from './staged-session.js';
 import {browserStore} from './staged-store.js';
 import {createSources} from './staged-sources.js';
-import {stageDrawing, faceBox} from './staged-drawing.js';
+import {stageDrawing, sourcePicture, faceBox} from './staged-drawing.js';
 import {reviewShown} from './staged-review.js';
+import {unsafeSvg, skip3d} from './drawing.js';
+import {siteDist} from '../dist.js';
 
 const WHO = {person: 'You', agent: 'AI', review: 'Review', page: 'Page'};
 const FACTS = {'part-numbers': 'Part numbers', width: 'Width', height: 'Height', depth: 'Depth', 'rack-units': 'Rack units',
@@ -44,8 +58,10 @@ const cited = s => (s?.document ? `${s.document}, page ${s.page}${s.where ? `, $
 const store = browserStore();
 const docs = createSources({store});
 let session = null;
-let figure = null;        // {key, href}: the chosen figure's page, rendered, or null while it is not in this browser
-let model = null;         // {key, text, href, box}: the face drawn now; key is the files it came from and the silkscreen choice
+const figures = {front: null, rear: null};   // each face's {key, href}: its chosen figure's page, rendered, or null while it is not in this browser
+let model = null;         // {key, text, href, box}: the face drawn now; key is the files it came from, the face and the silkscreen choice
+let chosen = null;        // the face the person asked to look at, until the work moves to the other face
+let followed = null;      // the face the open stage was about when they chose
 let selected = null;      // the action whose change is highlighted, by index
 let drawRun = 0;
 
@@ -53,18 +69,31 @@ let drawRun = 0;
 const fade = () => +$('stagedFade').value / 100;
 const drawStatus = t => { $('stagedDrawStatus').textContent = t; };
 
+// The face the drawing shows: the one the open stage builds, unless the person
+// asked for the other. Their choice lasts until the work itself changes face.
+function shownFace(view) {
+  if (followed !== view.face) { chosen = null; followed = view.face; }
+  return chosen ?? view.face;
+}
+
 function compose(view) {
+  const face = shownFace(view);
   const action = view.actions.find(a => a.index === selected);
+  const figure = figures[face], underlay = view.underlays[face];
   const drawing = stageDrawing({
-    model: model && {href: model.href, box: model.box},
+    model: model?.face === face ? {href: model.href, box: model.box} : null,
     // under the model only once it may be measured; an angled figure is never drawn to scale
-    underlay: figure && view.underlay && view.underlay.use !== 'count' ? {href: figure.href, placement: view.underlay.placement} : null,
+    underlay: figure && underlay && underlay.use !== 'count' ? {href: figure.href, placement: underlay.placement} : null,
     fade: fade(),
-    highlight: action?.change ? {box: action.change.box, index: action.index} : null,
+    // an action is outlined on the face it changed
+    highlight: action?.change && (action.change.face ?? 'front') === face ? {box: action.change.box, index: action.index} : null,
     // what the person can click to point at, each with whether it is pointed at now
-    parts: view.pointable.filter(p => p.face === 'front').map(p => ({...p, pointed: view.pointed.some(x => x.kind === p.kind && x.id === p.id)})),
+    parts: view.pointable.filter(p => p.face === face).map(p => ({...p, pointed: view.pointed.some(x => x.kind === p.kind && x.id === p.id)})),
   });
-  $('stagedDrawing').replaceChildren(...(drawing ? [drawing] : []));
+  const box = $('stagedDrawing');
+  box.replaceChildren(...(drawing ? [drawing] : []));
+  box.dataset.face = face;
+  for (const b of $('stagedFaces').querySelectorAll('button')) b.setAttribute('aria-pressed', String(b.dataset.face === face));
 }
 
 // Draw the proposal as it stands in `view`, then say which record it shows:
@@ -73,21 +102,28 @@ async function draw(view) {
   const run = ++drawRun;
   const silk = $('stagedSilk').checked;
   const text = view.files.map(f => f.text).join('\n');
-  const key = `${silk}\n${text}`;
+  const which = shownFace(view);
+  const key = `${silk}\n${which}\n${text}`;
   if (view.files.length && model?.key !== key) {
     drawStatus('Drawing…');
-    let face = null;
+    let face = null, failed = false;
     try {
       // the bare panel is the renderer's to draw: nothing is cut out of its answer here
-      face = (await renderProposal(view.files, silk ? {} : {without: ['silkscreen']})).faces?.front ?? null;
+      face = (await renderProposal(view.files, silk ? {} : {without: ['silkscreen']})).faces?.[which] ?? null;
     } catch (e) {
+      failed = true;
       if (run === drawRun) drawStatus(`The proposal could not be drawn: ${e.message}`);
     }
     if (run !== drawRun) return;
     if (face) {
       if (model) URL.revokeObjectURL(model.href);
-      model = {key, href: URL.createObjectURL(new Blob([face], {type: 'image/svg+xml'})), box: faceBox(face)};
+      model = {key, face: which, href: URL.createObjectURL(new Blob([face], {type: 'image/svg+xml'})), box: faceBox(face)};
       drawStatus('');
+    } else if (!failed) {
+      // a face the proposal does not have yet: the rear before its first stage, or a rear that is left out
+      if (model) URL.revokeObjectURL(model.href);
+      model = null;
+      drawStatus(view.finished.faces[which] === 'left-out' ? `The ${which} face is left out: no document shows it.` : `The ${which} face is not built yet.`);
     }
   } else if (!view.files.length && model) {
     URL.revokeObjectURL(model.href);
@@ -101,11 +137,13 @@ async function draw(view) {
 
 // ---- the figure ----------------------------------------------------------------
 function underlayWords(view) {
-  const src = view.sources;
-  if (!view.underlay) return src.unchecked ?? 'No figure is chosen yet. Your AI chooses the figure of the front face from your documents.';
-  const {figure: f, status: st, use} = view.underlay;
+  const face = shownFace(view);
+  const src = view.sources.faces[face];
+  const underlay = view.underlays[face];
+  if (!underlay) return src.unchecked ?? `No figure is chosen yet. Your AI chooses the figure of the ${face} face from your documents.`;
+  const {figure: f, status: st, use} = underlay;
   const lines = [`${f.name}, page ${f.page}: ${f.width} x ${f.height} px${f.dpi ? ` at ${f.dpi} dpi` : ''}`];
-  if (!figure) lines.push('That document is not in this browser any more: add it again to see the figure under the model.');
+  if (!figures[face]) lines.push('That document is not in this browser any more: add it again to see the figure under the model.');
   if (use === 'count') lines.push(src.unchecked);
   else if (!st.pxPerMm) lines.push('Not scaled to millimetres yet, so it is not drawn under the model.');
   else if (st.proof?.ok) lines.push(`Scaled and proved: ${st.proof.mm} mm measures ${st.proof.measured} mm.`);
@@ -116,17 +154,17 @@ function underlayWords(view) {
 
 // The page of the document the agent chose, rendered once and drawn as the
 // underlay. Until it is there, and when the file is gone, nothing is drawn.
-let figureRun = 0;
-async function showFigure(view) {
-  const f = view.underlay?.figure;
+const figureRun = {front: 0, rear: 0};
+async function showFigure(view, face) {
+  const f = view.underlays[face]?.figure;
   const key = f ? `${f.name}#${f.page}` : null;
-  if ((figure?.key ?? null) === key) return;
-  const run = ++figureRun;
-  figure = null;
+  if ((figures[face]?.key ?? null) === key) return;
+  const run = ++figureRun[face];
+  figures[face] = null;
   let href = null;
   try { href = f ? await docs.href(f.name, f.page) : null; } catch { href = null; }
-  if (run !== figureRun) return;
-  figure = href ? {key, href} : null;
+  if (run !== figureRun[face]) return;
+  figures[face] = href ? {key, href} : null;
   const now = session.view();
   $('stagedUnderlayStatus').textContent = underlayWords(now);
   compose(now);
@@ -151,7 +189,7 @@ async function addSources(files) {
     try { await docs.add(file); } catch (e) { status.textContent = `Could not open: ${e.message}`; return; }
   }
   status.textContent = 'The files you add are opened in this tab and kept in this browser. Portrayal receives nothing.';
-  figure = null;          // a document added again brings its figure back
+  figures.front = figures.rear = null;          // a document added again brings its figure back
   show(session.view());
 }
 
@@ -218,6 +256,7 @@ function showReview(view) {
     delete box.dataset.stage;
     delete $('stagedReviewShows').dataset.shown;
     delete $('stagedReviewShows').dataset.showing;
+    hideAudit();
     return;
   }
   box.dataset.stage = r.stage;
@@ -265,17 +304,105 @@ async function showReviewTables(view) {
   box.replaceChildren(...view.review.shows.map(x => el('li', {'data-shows': x.id}, [el('p', {text: x.says})])));
   const shown = await reviewShown({view, render: (files, options) => renderProposal(files, options)});
   if (run !== tablesRun || !session.view().review) return;
-  const table = (rows, cls) => el('table', {class: cls}, [el('tbody', {}, rows.map(r =>
-    el('tr', {}, [el('th', {scope: 'row', text: r[0]}), ...r.slice(1).map(c => el('td', {text: String(c ?? '')}))])))]);
+  const table = (rows, cls, head) => el('table', {class: cls}, [
+    ...(head ? [el('thead', {}, [el('tr', {}, head.map(h => el('th', {scope: 'col', text: h})))])] : []),
+    el('tbody', {}, rows.map(r =>
+      el('tr', {}, [el('th', {scope: 'row', text: r[0]}), ...r.slice(1).map(c => el('td', {text: String(c ?? '')}))])))]);
   box.replaceChildren(...shown.map(x => el('li', {'data-shows': x.id}, [
     el('p', {text: x.says}),
     ...(x.drawn ? [el('p', {class: 'staged-hint', text: 'It is on the drawing, to the left.'})] : []),
-    ...(x.note ? [el('p', {class: 'staged-hint', 'data-note': '', text: x.note})] : []),
-    ...(x.rows.length ? [table(x.rows, 'staged-shown')] : []),
+    ...(x.faces || x.three ? [el('p', {class: 'staged-hint', text: 'It is under the drawing, to the left.'})] : []),
+    ...(x.note && !x.three ? [el('p', {class: 'staged-hint', 'data-note': '', text: x.note})] : []),
+    ...(x.head && !x.rows.length ? [el('p', {class: 'staged-hint', text: 'The built faces hold no port.'})] : []),
+    ...(x.rows.length ? [table(x.rows, x.head ? 'staged-shown staged-ports' : 'staged-shown', x.head)] : []),
     ...(x.gaps ? [el('p', {class: 'staged-hint', text: 'Not found in the documents:'}), table(x.gaps, 'staged-shown staged-shown-gaps')] : []),
   ])));
+  // the audit's faces and its 3D view are drawn under the drawing, and the review says it is shown once they are there
+  const faces = shown.find(x => x.faces), three = shown.find(x => x.three);
+  if (faces || three) await showAudit(view, {faces: faces?.faces ?? [], three: three?.three ?? null, run});
+  else hideAudit();
+  if (run !== tablesRun || !session.view().review) return;
   delete box.dataset.showing;
   box.dataset.shown = key;
+}
+
+// ---- the audit: each face beside its source, and the device in 3D (Portrayal #1996) ----
+let viewer = null;
+const auditBlobs = [];
+function hideAudit() {
+  $('stagedAudit').hidden = true;
+  $('stagedAuditFaces').replaceChildren();
+  $('stagedAudit').dataset.faces = '0';
+  for (const url of auditBlobs.splice(0)) URL.revokeObjectURL(url);
+  drop3d('');
+}
+function drop3d(why) {
+  viewer?.dispose();
+  viewer = null;
+  const stage = $('staged3d');
+  stage.replaceChildren();
+  delete stage.dataset.device;
+  stage.hidden = true;
+  $('staged3dSays').textContent = why;
+  $('staged3dSays').hidden = !why;
+}
+const loaded = img => (img.complete ? null : new Promise(ok => { img.onload = img.onerror = ok; }));
+
+async function showAudit(view, {faces, three, run}) {
+  hideAudit();
+  let r;
+  try { r = await renderProposal(view.files, {}); } catch (e) {
+    if (run !== tablesRun) return;
+    $('stagedAudit').hidden = false;
+    return drop3d(`The proposal could not be drawn: ${e.message}`);
+  }
+  if (run !== tablesRun || !session.view().review) return;
+  const pairs = [];
+  const images = [];
+  for (const f of faces) {
+    const text = r.faces?.[f.face];
+    if (!text) continue;
+    const href = URL.createObjectURL(new Blob([text], {type: 'image/svg+xml'}));
+    auditBlobs.push(href);
+    const img = el('img', {alt: `The ${f.face} face of the proposal`, src: href});
+    images.push(img);
+    const kids = [el('h3', {text: `The ${f.face} face`}), ...(f.note ? [el('p', {class: 'staged-hint', text: f.note})] : []),
+      el('figure', {}, [el('figcaption', {text: 'The proposal'}), img])];
+    const figure = figures[f.face], underlay = view.underlays[f.face];
+    if (f.figure === 'matched' && figure && underlay?.placement) {
+      // the same millimetres as the face beside it, so the two are at one scale
+      kids.push(el('figure', {'data-source': 'matched'}, [el('figcaption', {text: 'Its source, over the same millimetres'}),
+        sourcePicture({href: figure.href, placement: underlay.placement, box: faceBox(text)})]));
+    } else if (f.figure !== 'none' && figure) {
+      const src = el('img', {alt: `The source figure of the ${f.face} face`, src: figure.href});
+      images.push(src);
+      kids.push(el('figure', {'data-source': 'beside'}, [el('figcaption', {text: 'Its source, not to scale'}), src]));
+    } else if (f.figure !== 'none') {
+      kids.push(el('p', {class: 'staged-hint', text: 'Its source is not in this browser any more: add the document again to see it here.'}));
+    }
+    pairs.push(el('div', {class: 'staged-pair', 'data-face': f.face, 'data-figure': f.figure}, kids));
+  }
+  $('stagedAuditFaces').replaceChildren(...pairs);
+  $('stagedAudit').dataset.faces = String(pairs.length);
+  $('stagedAudit').hidden = false;
+  await Promise.all(images.map(loaded));
+  if (!three) return drop3d('');
+  // the kit's viewer reads the faces as markup, so a proposal lint refused as unsafe SVG is never handed to it
+  const why = skip3d([...new Set([...unsafeSvg(r.problems), ...unsafeSvg(view.review.failures)])])
+    || (three.missing.length ? `The 3D object needs all six faces, and this proposal has no ${three.missing.join(', ')} face.` : '');
+  if (why) return drop3d(why);
+  try {
+    const {createViewer} = await import('../../vendor/viewer3d.js');
+    if (run !== tablesRun) return;
+    const stage = $('staged3d');
+    stage.hidden = false;
+    $('staged3dSays').hidden = true;
+    viewer = createViewer(stage, {dist: proposalDist(r, await siteDist())});
+    await viewer.load({device: r.device, config: r.config});
+    stage.dataset.device = r.device;
+  } catch (e) {
+    drop3d(`The device could not be built in 3D: ${e?.message ?? e}`);
+  }
 }
 
 function showActions(view) {
@@ -334,10 +461,12 @@ function show(view) {
   showPointed(view);
   showCandidates(view);
   $('stagedUnderlayStatus').textContent = underlayWords(view);
-  const st = view.underlay?.status;
+  const shown = view.underlays[shownFace(view)];
+  const st = shown?.status;
   $('stagedUnderlayStatus').dataset.figure = !st ? 'none' : !st.pxPerMm ? 'unscaled' : st.proof?.ok ? 'proved' : 'unproved';
-  $('stagedUnderlayStatus').dataset.use = view.underlay?.use ?? 'none';
-  showFigure(view);
+  $('stagedUnderlayStatus').dataset.use = shown?.use ?? 'none';
+  showFigure(view, 'front');
+  showFigure(view, 'rear');
   draw(view);
 }
 
@@ -354,7 +483,8 @@ $('stagedNew').addEventListener('click', async e => {
   delete b.dataset.armed;
   b.textContent = 'Start another device';
   selected = null;
-  figure = null;
+  figures.front = figures.rear = null;
+  chosen = null;
   $('stagedSource').value = '';
   await docs.clear();
   await session.startOver();
@@ -411,6 +541,15 @@ document.addEventListener('keydown', e => {
   flip();
 });
 $('stagedSilk').addEventListener('change', () => draw(session.view()));
+// the person looks at the other face; the drawing goes back to the work's own face when the work changes face
+$('stagedFaces').addEventListener('click', e => {
+  const b = e.target.closest('button[data-face]');
+  if (!b) return;
+  const view = session.view();
+  shownFace(view);
+  chosen = b.dataset.face;
+  show(view);
+});
 
 // ---- open ----------------------------------------------------------------------
 async function open() {

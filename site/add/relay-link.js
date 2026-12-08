@@ -50,7 +50,7 @@
 // The relay gives up on an invoke after 65 seconds. wait_for_person answers
 // "nothing yet" after 50 (staged-session.js WAIT_MS), so a silence costs the
 // AI one more call and never an error.
-import {SUBMIT} from './staged-session.js';
+import {SUBMIT, rearWords} from './staged-session.js';
 import {rejectedText, relayConfig} from '../agent/relay.js';
 
 export const RELAY_URL = 'ws://127.0.0.1:9333';   // the relay's default port; add-staged.html's connect-src names the same address
@@ -152,11 +152,12 @@ export function createRelayLink({session, socket, timers, page, onState = () => 
     const st = view.stage;
     if (!st) return {stage: null, tools: names, review: 'not open', say: 'Every stage is approved. Nothing is left to build here.'};
     return {
-      stage: {id: st.id, title: st.title, produces: st.produces, instructions: st.instructions, checks: st.checks.map(c => c.says)},
+      stage: {id: st.id, ...(st.face === 'rear' ? {face: 'rear'} : {}), title: st.title, produces: st.produces, instructions: st.instructions,
+              checks: st.checks.map(c => c.says)},
       tools: names,
       review: view.review ? 'open' : 'not open',
       say: view.review ? 'The stage review is open. The person answers it on the page: wait for their verdict.'
-        : `Build this stage with its tools, then call ${SUBMIT}.`,
+        : `${rearWords(st) ? `${rearWords(st)} ` : ''}Build this stage with its tools, then call ${SUBMIT}.`,
     };
   }
 

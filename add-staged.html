@@ -11,8 +11,13 @@
      address each of them calls: api.anthropic.com is the API key connection's
      (#1990), which sends the visitor's key and their chat there and nowhere
      else; ws://127.0.0.1:9333 is the visitor's own computer, the local relay
-     their desktop AI runs (#1991, site/add/relay-link.js). -->
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' blob: data:; font-src 'self' blob: data: https://fonts.gstatic.com; worker-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net https://api.anthropic.com ws://127.0.0.1:9333; form-action 'none'">
+     their desktop AI runs (#1991, site/add/relay-link.js). The one hash in
+     script-src is the import map below, which names where the 3D viewer's
+     three.js is on this site (#1996): change the map and the hash changes.
+     `data:` and `blob:` in connect-src are that viewer reading the proposal's
+     own drawing, which the kit hands it as data URLs: they name bytes already
+     in this tab, and nothing leaves by them. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' 'sha256-wPkM6jaCVF1887EpbWQvR0Zjp+02o0H2N1HyA5CwagA=' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' blob: data:; font-src 'self' blob: data: https://fonts.gstatic.com; worker-src 'self' blob:; connect-src 'self' data: blob: https://cdn.jsdelivr.net https://api.anthropic.com ws://127.0.0.1:9333; form-action 'none'">
 <title>Portrayal — add a device, in stages</title>
 <!--
   ADD A DEVICE, STAGED (Portrayal #1989, spec #1984). A temporary address: the
@@ -26,6 +31,12 @@
 <link rel="stylesheet" href="brand/tokens.css">
 <link rel="stylesheet" href="site/site.css">
 <link rel="stylesheet" href="site/add/staged.css">
+<script type="importmap">
+{ "imports": {
+    "three": "./vendor/three/three.module.js",
+    "three/addons/": "./vendor/three/addons/"
+} }
+</script>
 </head>
 <body>
 
@@ -114,13 +125,17 @@
           </section>
 
           <div class="staged-controls">
+            <span class="staged-faces" id="stagedFaces" role="group" aria-label="The face the drawing shows">
+              <button type="button" class="staged-button" data-face="front" aria-pressed="true">Front</button>
+              <button type="button" class="staged-button" data-face="rear" aria-pressed="false">Rear</button>
+            </span>
             <label class="staged-fade">Figure <input type="range" id="stagedFade" min="0" max="100" value="35" aria-label="Fade between the figure and the model"> Model</label>
             <button type="button" class="staged-button" id="stagedFlip" aria-pressed="false" title="Flip between the figure and the model (F)">Flip</button>
             <label><input type="checkbox" id="stagedSilk" checked> Silkscreen</label>
           </div>
           <p class="staged-hint" id="stagedUnderlayStatus" role="status" data-figure="none" data-use="none"></p>
 
-          <div class="staged-drawing" id="stagedDrawing" data-record="0"></div>
+          <div class="staged-drawing" id="stagedDrawing" data-record="0" data-face="front"></div>
           <p class="staged-hint" id="stagedDrawStatus" role="status"></p>
           <p class="staged-hint" id="stagedPointHint" hidden>Click an opening, a legend or a part on the drawing to point at it. Your next message will name it for your AI.</p>
           <div class="staged-notice" id="stagedCandidate" data-told="false" data-count="0" hidden>
@@ -128,6 +143,17 @@
             <ul class="staged-source-list" id="stagedCandidateList"></ul>
             <button type="button" class="staged-button" id="stagedCandidateOk">OK</button>
           </div>
+
+          <section class="staged-audit" id="stagedAudit" data-faces="0" hidden aria-labelledby="stagedAuditTitle">
+            <h2 id="stagedAuditTitle">The whole device, beside its sources</h2>
+            <p class="staged-hint">Each face beside its source, over the same millimetres, and the device in 3D as a rack would show it.</p>
+            <div class="staged-pairs" id="stagedAuditFaces"></div>
+            <figure class="staged-3d">
+              <figcaption><span class="staged-band">PROPOSAL, not reviewed</span> <span class="staged-hint">In 3D, from the same drawings.</span></figcaption>
+              <p class="staged-notice" id="staged3dSays" role="note" hidden></p>
+              <div class="staged-3d-stage" id="staged3d"></div>
+            </figure>
+          </section>
 
           <section class="staged-facts" id="stagedFacts" data-facts="0" data-gaps="0" aria-labelledby="stagedFactsTitle">
             <h2 id="stagedFactsTitle">What the documents say</h2>

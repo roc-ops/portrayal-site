@@ -8,6 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
 import {createSession, knownDevice, libraryPart} from '../../site/add/staged-session.js';
+import {actionLine} from '../../site/add/staged-actions.js';
 
 const STAGES = JSON.parse(readFileSync(new URL('../../assets/dist/proposal/stages.json', import.meta.url), 'utf8'));
 const SHEET = 'datasheet.pdf';
@@ -37,6 +38,8 @@ function memory() {
   return {load: async () => doc, save: async d => { doc = structuredClone(d); }, saves: () => doc};
 }
 const clean = async () => ({problems: []});
+// the stages after the front face (Portrayal #1996): the rear, the other four faces and the audit
+const LATER = ['rear-panel', 'rear-cutouts', 'rear-silkscreen', 'rear-components', 'faces', 'audit'];
 const open = (over = {}) => createSession({stages: STAGES, lint: clean, store: memory(), host: host(), ...over});
 
 // The device named and every fact stated: the sources stage, short of its figure.
@@ -244,7 +247,7 @@ test('the person reopens an approved stage: the agent is told, and the figure ca
   assert.match((await s.call('underlay_shift', {dx: -2})).refused, /belongs to the sources stage, which is approved and protected/);
   assert.match((await s.call('reopen_stage', {stage: 'sources'})).refused, /no tool named reopen_stage/, 'only the person reopens');
   assert.deepEqual(s.view().stages.map(x => [x.id, x.state]), [['sources', 'approved'], ['panel', 'review'], ['ears', 'waiting'], ['cutouts', 'waiting'],
-    ['silkscreen', 'waiting'], ['components', 'waiting']]);
+    ['silkscreen', 'waiting'], ['components', 'waiting'], ...LATER.map(id => [id, 'waiting'])]);
   assert.match(s.reopen('ears').refused, /The ears stage is not approved, so there is nothing to reopen/);
   assert.deepEqual(s.reopen('sources'), {ok: true, reopened: 'sources', closed: 'panel', kept: []});
   assert.deepEqual(await s.next({timeoutMs: 5}), {type: 'reopened', stage: 'sources', closed: 'panel', kept: [],
@@ -289,7 +292,7 @@ test('reopening keeps the later stages: their checks run again, and only the one
   assert.deepEqual({...event, returned: event.returned.map(r => [r.stage, r.failures.map(f => f.message)])},
     {type: 'verdict', stage: 'panel', approved: true, next: 'cutouts', returned: [['cutouts', ['front: cutout p3 lies outside the face']]]});
   assert.equal(s.view().chat.at(-1).text, 'Panel stage approved. The cutouts stage comes back to review: its checks now fail.');
-  assert.deepEqual(s.view().stages.map(x => x.state), ['approved', 'approved', 'approved', 'open', 'waiting', 'waiting']);
+  assert.deepEqual(s.view().stages.map(x => x.state).slice(0, 6), ['approved', 'approved', 'approved', 'open', 'waiting', 'waiting']);
   assert.match((await s.call('set_ears', EARS)).refused, /approved and protected/, 'the ears passed, so they stay protected');
   // a reload returns to the same place: the reopening and what the later stages answered are in the saved record
   await s.saved();
@@ -507,7 +510,8 @@ test('every tool the session can ever offer is listed once, for a connection tha
   assert.deepEqual(names, [...SOURCE_TOOLS.slice(0, -1), 'set_panel', 'set_ears', 'add_kit', 'remove_kit',
     'set_cutout', 'add_cutout_row', 'move_cutouts', 'remove_cutouts', 'no_cutouts',
     'set_legend', 'add_legend_row', 'set_mark', 'move_legends', 'remove_legends',
-    'check_parts', 'add_candidate', 'set_group', 'place_component', 'fill_cutouts', 'move_components', 'remove_components',
+    'check_parts', 'add_candidate', 'set_group', 'place_component', 'fill_cutouts', 'set_bay', 'move_components', 'remove_components',
+    'leave_face_out', 'state_face', 'cite_ports', 'finish_proposal',
     'submit_stage_for_review']);
 });
 
@@ -634,4 +638,118 @@ test('a library part\'s size is read from the published index, by its exact ref'
   // a part of the proposal's own, and one with no size, are not the library's to answer
   assert.equal(libraryPart(components, 'acme/osfp-xd@1'), null);
   assert.equal(libraryPart(components, 'std/label@1'), null);
+});
+
+// ---- the rear face, the other four faces and the audit (Portrayal #1996) -----------
+test('a part that composes its opening off its centre is centred by that opening, as the checkout centres it', async () => {
+  // a cage under a lamp band: the index publishes the opening it composes, and the kit centres THAT on the hole
+  const components = [{ns: 'common', name: 'qsfp28-cage', major: 'v3', size: {w: 19, h: 14.5}, opening: {at: [0.25, 4.2], size: [18.5, 9.58]}}];
+  const cage = libraryPart(components, 'common/qsfp28-cage@3');
+  assert.deepEqual(cage, {ref: 'common/qsfp28-cage@3', size: {w: 19, h: 14.5}, opening: {at: [0.25, 4.2], size: [18.5, 9.58]}});
+  const answer = {...ANSWER, lines: [line(3, 'in-library', 'common/qsfp28-cage@3')], sharedCandidates: [], counts: {'in-library': 1}};
+  const s = await open({host: host({parts: async () => answer, component: async ({ref}) => libraryPart(components, ref)})});
+  await sourced(s);
+  await s.call('set_panel', PANEL);
+  await approve(s);
+  await s.call('set_ears', EARS);
+  await approve(s);
+  await s.call('set_cutout', {id: 'q1', x: 50, y: 20, w: 18.5, h: 9.58});
+  await approve(s);
+  await approve(s);
+  await s.call('check_parts', {list: 'vendor: Acme\nmodel: SW-48\n- port: qsfp28 | count: 1 | face: front\n'});
+  // the opening's centre is at 59.25, 24.79; the cage's own corner is 0.25 left of and 4.2 above the opening's
+  assert.deepEqual((await s.call('place_component', {id: 'q1', ref: 'common/qsfp28-cage@3'})).result.component.at, [49.75, 15.8]);
+});
+
+// The front face approved through its components, with its figure aligned: the rear opens next.
+const REAR_ANSWER = {...ANSWER, lines: [line(3, 'in-library', 'std/sfp@1'), line(4, 'in-library', 'common/psu-ac-650@3', {kind: 'part', face: 'rear'})],
+  sharedCandidates: [], newStandards: [], counts: {'in-library': 2}};
+const whole = {parts: async () => REAR_ANSWER, component: parts.component};
+async function fronted(s) {
+  await sourced(s, {figure: true});
+  await s.call('set_panel', PANEL);
+  await approve(s);
+  await s.call('set_ears', EARS);
+  await approve(s);
+  await s.call('add_cutout_row', {prefix: 'p', count: 3, x: 46, y: 12, w: 14.5, h: 10, pitch: 16});
+  await approve(s);
+  await approve(s);
+  await s.call('check_parts', {list: PARTS_LIST});
+  await s.call('set_group', {id: 'sfp', term: 'Port', role: 'traffic', attrs: {media: 'sfp-plus'}});
+  await s.call('fill_cutouts', {ids: ['p1', 'p2', 'p3'], ref: 'std/sfp@1', group: 'sfp'});
+  assert.equal((await approve(s)).next, 'rear-panel');
+}
+
+test('the rear face is built after the front, with a figure of its own that the page draws under the rear', async () => {
+  const store = memory();
+  const s = await open({host: host(whole), store});
+  await sourced(s, {figure: true});
+  assert.equal(s.view().face, 'front');
+  assert.match((await s.call('choose_figure', {document: SHEET, page: 4, view: 'face-on'})).refused, /belongs to the sources stage, which is approved and protected/);
+  const t = await open({host: host(whole)});
+  await fronted(t);
+  // the page turns to the rear with the stage, and the rear has no figure yet: the front's is not drawn under it
+  let v = t.view();
+  assert.deepEqual([v.stage.id, v.stage.face, v.face, v.underlay], ['rear-panel', 'rear', 'rear', null]);
+  assert.equal(v.underlays.front.figure.page, 2);
+  assert.equal((await t.call('choose_figure', {document: SHEET, page: 4, view: 'face-on'})).result.face, 'rear');
+  await t.call('underlay_set_scale', SCALE);
+  await t.call('underlay_orthographic', {box: [100, 50, 4500, 486], width: 440, height: 43.6});
+  await t.call('underlay_set_origin', {x: 100, y: 50});
+  v = t.view();
+  assert.deepEqual([v.underlay.figure.page, v.underlay.use, v.underlays.front.figure.page, v.underlays.rear.figure.page], [4, 'measure', 2, 4]);
+  assert.equal(v.actions.at(-4).words, 'choose_figure: datasheet.pdf, page 4, face-on, for the rear face');
+  assert.equal((await approve(t)).next, 'rear-cutouts');
+  // the front's tools build the rear now, and what they made is outlined and pointed at on the rear
+  await t.call('set_cutout', {id: 'gnd', x: 3, y: 30, w: 7, h: 7});
+  v = t.view();
+  assert.deepEqual(v.actions.at(-1).change, {face: 'rear', box: {x: 3, y: 30, w: 7, h: 7}});
+  assert.deepEqual(v.pointable.filter(p => p.face === 'rear').map(p => p.id), ['gnd']);
+  assert.equal(v.pointable.filter(p => p.face === 'front').length, 6);
+  assert.match(v.files[0].text, /\n  rear:\n    size: \{w: 440, h: 43\.6\}\n    panel:\n      cutouts:\n      - \{id: gnd,/);
+});
+
+const SEARCHED = 'No view of this face in the datasheet or the install guide; every figure caption was read.';
+// The rear with one supply bay and no figure, and three of the other four faces stated: the audit is open.
+async function audited(s) {
+  await fronted(s);
+  await s.call('no_figure', {reason: 'the rear is only photographed'});
+  await approve(s);
+  await s.call('no_cutouts', {reason: 'The rear is one supply slot, install guide figure 6.'});
+  await approve(s);
+  await approve(s);
+  await s.call('check_parts', {list: 'vendor: Acme\nmodel: SW-48\n- part: common/psu-ac-650 | count: 1 | face: rear\n'});
+  await s.call('set_group', {id: 'psus', term: 'PSU', role: 'service'});
+  await s.call('set_bay', {id: 'psu-1', x: 366.6, y: 2, w: 54, h: 40, accepts: ['common/psu-ac-650@3'], default: 'common/psu-ac-650@3', group: 'psus', number: 1});
+  assert.equal((await approve(s)).next, 'faces');
+  for (const face of ['top', 'left', 'right']) await s.call('state_face', {face, empty: SEARCHED});
+  await s.call('leave_face_out', {face: 'bottom', reason: 'vendor-silent', note: 'No document shows the underside.', wanted: 'A photograph of the underside.'});
+  assert.equal((await approve(s)).next, 'audit');
+}
+
+test('the action list says what a bay holds, what each of the other faces is, which ports were cited and how the proposal is finished', async () => {
+  const s = await open({host: host(whole)});
+  await audited(s);
+  const record = s.record();
+  const lines = Object.fromEntries(record.actions.map((a, i) => [a.tool, i]).filter(([tool]) => tool).map(([tool, i]) => [tool, actionLine(record.actions[i], i)]));
+  assert.equal(lines.set_bay.words, 'set_bay: psu-1, 54 x 40 mm at 366.6, 2, with common/psu-ac-650@3 in it');
+  assert.deepEqual(lines.set_bay.change, {face: 'rear', box: {x: 366.6, y: 2, w: 54, h: 40}});
+  assert.equal(lines.no_cutouts.words, 'no_cutouts: the rear face has no opening');
+  assert.equal(lines.state_face.words, 'state_face: the right face, 300 x 43.6 mm, nothing documented on it');
+  assert.equal(lines.state_face.detail, SEARCHED);
+  assert.equal(lines.leave_face_out.words, 'leave_face_out: the bottom face is left out (vendor-silent)');
+  assert.equal(lines.leave_face_out.detail, 'No document shows the underside.\nWanted: A photograph of the underside.');
+  // the audit: the ports the kit names, cited, and the proposal finished as a draft because a face is left out
+  assert.deepEqual(s.view().ports.map(p => [p.face, p.id, p.name, p.source]), [['front', 'p1', 'Port 1', null], ['front', 'p2', 'Port 2', null], ['front', 'p3', 'Port 3', null]]);
+  await s.call('cite_ports', {face: 'front', ids: ['p1', 'p2', 'p3'], document: SHEET, page: 2, where: 'Figure 1'});
+  assert.match((await s.call('finish_proposal', {maturity: 'modelled'})).refused, /the bottom face is left out, so the proposal is not `modelled`/);
+  await s.call('finish_proposal', {maturity: 'draft'});
+  const [cited, , finished] = s.view().actions.slice(-3);
+  assert.equal(cited.words, 'cite_ports: p1 to p3 on the front face, from datasheet.pdf, page 2, Figure 1');
+  assert.equal(cited.detail, 'Every port is named beside a source.');
+  assert.equal(finished.words, 'finish_proposal: finished as draft');
+  assert.match(finished.detail, /^Missing: The bottom face is left out: No document shows the underside\./);
+  const v = s.view();
+  assert.deepEqual([v.finished.maturity, v.finished.clean, v.finished.faces.bottom, v.finished.faces.rear], ['draft', false, 'left-out', 'built']);
+  assert.match(v.files[0].text, /^maturity: draft$/m);
 });

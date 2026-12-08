@@ -8,7 +8,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createSession} from '../../site/add/staged-session.js';
 import {aiStatus, createApiConnection, keyStore, PROVIDER} from '../../site/add/staged-api.js';
-import {STAGES, SHEET, DEVICE, LOOK, host, sourced} from './staged-work.mjs';
+import {STAGES, SHEET, DEVICE, LOOK, host, sourced, fronted} from './staged-work.mjs';
 
 const PANEL = {width: 440, height: 43.6, depth: 300, ru: 1, source: 'The person said so'};
 const KEY = 'sk-ant-test-not-a-key';
@@ -469,4 +469,17 @@ test('a browser that refuses storage still holds the key while the page is open'
   assert.equal(keys.load(), null);
   keys.save(KEY, {remember: true});
   assert.deepEqual(keys.load(), {key: KEY, remembered: false}, 'held, and honestly not remembered');
+});
+
+test('a stage that builds the rear face is briefed as the rear\'s, so the model does not take the front\'s tools for the front', async t => {
+  const session = await create(memory());
+  await fronted(session);
+  const p = provider([{content: [text('I will look for a rear view.')]}]);
+  const connection = createApiConnection({session, fetch: p.fetch, waitMs: 20, retryMs: 1});
+  t.after(() => connection.stop());
+  connection.connect(KEY);
+  session.person('Carry on with the rear.');
+  await until('the answer', () => session.view().chat.at(-1).text === 'I will look for a rear view.');
+  const said = p.requests[0].body.messages[0].content.map(b => b.text).join('\n');
+  assert.match(said, /<stage id="rear-panel" title="The rear face and its figure">\nThis stage builds the rear face\. The tools are the ones the front face was built with, and in this stage they write the rear\./);
 });

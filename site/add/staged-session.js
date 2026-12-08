@@ -102,6 +102,15 @@
 // status, placement} once a figure is chosen: placement is null until a scale
 // is set, and `use` is 'measure', 'count' or 'unsettled'.
 //
+// THE REAR FACE HAS A FIGURE OF ITS OWN (Portrayal #1996). The rear is built
+// by the front's stages again, after the front, and a stage says which face it
+// builds. view().face is the face the open stage (or its review) is about,
+// 'front' or 'rear', and view().underlay is that face's figure;
+// view().underlays is {front, rear}, for a page that lets the person look at
+// either. view().ports is the kit's build.ports(), every port by name with the
+// source the audit cited it from, and view().finished its build.finished():
+// the maturity, what is missing, and whether the proposal is a clean proposal.
+//
 // SAVED AFTER EVERY STEP. `store` is {load() -> doc | null, save(doc)}, both
 // async. The doc is plain JSON: {format: 2, record, chat, inbox, told}, where
 // record is the kit's action record. createSession reads it and replays the
@@ -168,15 +177,27 @@ export function knownDevice(devices, {vendor, name, manufacturer, model}) {
   return d ? {ref: `${d.ns}/${d.name}`} : null;
 }
 
-/** A library part as the kit's `component` host answers it, {ref, size: {w, h}},
- *  or null. `components` is the build's components.json list. The index does
- *  not say which opening a part composes, so a part that composes one off its
- *  centre is centred by its footprint here, and lint's L39 then says by how
- *  much to move it. */
+/** A library part as the kit's `component` host answers it, {ref, size: {w, h},
+ *  opening?}, or null. `components` is the build's components.json list.
+ *  `opening` is {at, size}, the opening a part composes off its own centre (a
+ *  cage under a lamp band), which the index publishes (Portrayal #1996): the
+ *  kit centres THAT in the cutout, as lint's L39 measures it and as a checkout
+ *  does from the contracts. */
 export function libraryPart(components, ref) {
   const c = components.find(x => `${x.ns}/${x.name}@${String(x.major).replace(/^v/, '')}` === ref);
-  return c?.size?.w !== undefined && c.size.h !== undefined ? {ref, size: {w: c.size.w, h: c.size.h}} : null;
+  if (c?.size?.w === undefined || c.size.h === undefined) return null;
+  const o = c.opening;
+  return {ref, size: {w: c.size.w, h: c.size.h}, ...(o ? {opening: {at: [...o.at], size: [...o.size]}} : {})};
 }
+
+/** What a connection tells its AI about a stage that builds the rear face, or
+ *  ''. The rear's stages are the front's again (Portrayal #1996): the guide's
+ *  section and the tools read as before, so the AI is told which face they
+ *  write now. */
+export const rearWords = stage => (stage?.face === 'rear'
+  ? 'This stage builds the rear face. The tools are the ones the front face was built with, and in this stage they write the rear. '
+    + 'Read the guide\'s section for the rear, and measure on the rear\'s own figure, never the front\'s.'
+  : '');
 
 const NOTHING_YET = {type: 'nothing-yet', say: 'Nobody has typed yet. Call wait_for_person again straight away.'};
 
@@ -332,7 +353,11 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
 
   function view() {
     const sources = build.sources();
-    const f = sources.figure;
+    // each built face has a figure of its own, and the page shows the face the open stage builds
+    const under = f => (f ? {figure: {name: f.document, page: f.page, width: f.width, height: f.height, dpi: f.dpi ?? null},
+                             use: f.use, status: f.status, placement: f.status.placement} : null);
+    const underlays = {front: under(sources.faces.front.figure), rear: under(sources.faces.rear.figure)};
+    const face = (build.review()?.face ?? build.stage()?.face) === 'rear' ? 'rear' : 'front';
     return {
       notice,
       work,
@@ -346,8 +371,11 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
       candidates: build.candidates(),
       pointable: build.pointable(),
       pointed: pointed(),
-      underlay: f ? {figure: {name: f.document, page: f.page, width: f.width, height: f.height, dpi: f.dpi ?? null},
-                     use: f.use, status: f.status, placement: f.status.placement} : null,
+      face,
+      underlay: underlays[face],
+      underlays,
+      ports: build.ports(),
+      finished: build.finished(),
       told: {...told},
       chat: chat.map(c => ({...c})),
     };
