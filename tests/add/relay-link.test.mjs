@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import {createSession, WAIT_MS} from '../../site/add/staged-session.js';
 import {createRelayLink, claudeCommand, QUIET_MS} from '../../site/add/relay-link.js';
 import {relayConfig} from '../../site/agent/relay.js';
-import {STAGES, SHEET, DEVICE, LOOK, host, sourced} from './staged-work.mjs';
+import {STAGES, SHEET, DEVICE, LOOK, host, sourced, fronted} from './staged-work.mjs';
 
 const PANEL = {width: 440, height: 43.6, depth: 300, ru: 1, source: 'Datasheet p. 2, table 1'};
 
@@ -124,7 +124,7 @@ test('a relay that is listening is given the chat tools and the open stage\'s, a
   assert.deepEqual(relay.dials, [['ws://127.0.0.1:9333', ['webmcp.v1']]]);
   assert.deepEqual(relay.hello, {type: 'hello', ...PAGE});
   assert.deepEqual(relay.names().slice(0, 4), ['wait_for_person', 'say', 'read_stage', 'list_sources']);
-  assert.deepEqual(relay.names().slice(-2), ['remove_components', 'submit_stage_for_review']);
+  assert.deepEqual(relay.names().slice(-2), ['finish_proposal', 'submit_stage_for_review']);
   assert.ok(relay.names().includes('set_panel'));
   assert.equal(new Set(relay.names()).size, relay.names().length, 'a tool two stages offer is given once');
   assert.ok(relay.names().includes('underlay_measure'));
@@ -405,4 +405,14 @@ test('the one command starts Claude with the relay for this page\'s address, alr
     }
     assert.match(prompt, /never end your turn/i);
   }
+});
+
+test('read_stage says when the open stage builds the rear face, with the same tools the front was built with', async () => {
+  const {s, relay, up} = await connected();
+  await fronted(s);
+  up();
+  const got = (await relay.invoke('read_stage')).answer;
+  assert.deepEqual([got.stage.id, got.stage.face], ['rear-panel', 'rear']);
+  assert.match(got.say, /^This stage builds the rear face\. .*in this stage they write the rear\..* Build this stage with its tools, then call submit_stage_for_review\.$/);
+  assert.ok(got.tools.includes('choose_figure') && got.tools.includes('leave_face_out'));
 });

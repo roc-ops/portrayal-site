@@ -34,3 +34,23 @@ export async function sourced(s) {
   assert.equal(s.verdict({approved: true}).ok, true);
   assert.deepEqual(await s.next({timeoutMs: 5}), {type: 'verdict', stage: 'sources', approved: true, next: 'panel'});
 }
+
+/** The front face approved through all its stages (nothing printed on it and
+ *  nothing placed, which scripted lint lets pass), so the stage that opens the
+ *  rear face is open (Portrayal #1996). */
+export async function fronted(s) {
+  await sourced(s);
+  const approve = async () => {
+    assert.equal((await s.call('submit_stage_for_review', {})).result.review, 'open');
+    assert.equal(s.verdict({approved: true}).ok, true);
+    return s.next({timeoutMs: 5});
+  };
+  await s.call('set_panel', {width: 440, height: 43.6, depth: 300, ru: 1, source: 'Datasheet p. 2'});
+  await approve();
+  await s.call('set_ears', {ears: 'separate', source: 'Install guide p. 12'});
+  await approve();
+  await s.call('add_cutout_row', {prefix: 'p', count: 2, x: 46, y: 12, w: 14.5, h: 10, pitch: 16});
+  await approve();
+  await approve();
+  assert.equal((await approve()).next, 'rear-panel');
+}

@@ -76,3 +76,72 @@ test('a drawing that fails does not hide the review: the table says it could not
     ['panel-over-underlay', [], 'This could not be drawn for the review: Pyodide did not load'],
     ['panel-figures', [], 'This could not be drawn for the review: Pyodide did not load']]);
 });
+
+// ---- the rear face and the audit (Portrayal #1996) ---------------------------------
+const SCALE = {fit: [{a: {x: 100, y: 50}, b: {x: 4500, y: 50}, mm: 440}], proof: {a: {x: 100, y: 50}, b: {x: 100, y: 486}, mm: 43.6}};
+const ANSWER = {format: 2, lines: [{group: 'in-library', ref: 'std/sfp@1'}, {group: 'in-library', ref: 'common/psu-ac-650@3'}], sharedCandidates: [], newStandards: []};
+const SEARCHED = 'No view of this face in the datasheet or the install guide; every figure caption was read.';
+const both = source => async () => ({device: 'sw-48', config: 'base', missing: [], faces: {front: FACE, rear: FACE},
+  dist: {'sw-48.source.json': JSON.stringify(source)}});
+
+test('a rear review shows the rear, and the audit shows every port beside its source, each face with its source, the 3D and how it is finished', async () => {
+  const s = await createSession({stages: STAGES, lint: async () => ({problems: []}), store: memory(),
+    host: host({parts: async () => ANSWER, component: async ({ref}) => ({ref, size: {w: 14.5, h: 10}})})});
+  await sourced(s);
+  await s.call('set_panel', PANEL);
+  await approve(s);
+  await s.call('set_ears', {ears: 'separate', source: 'Install guide p. 12'});
+  await approve(s);
+  await s.call('add_cutout_row', {prefix: 'p', count: 2, x: 46, y: 12, w: 14.5, h: 10, pitch: 16});
+  await approve(s);
+  await approve(s);
+  await s.call('check_parts', {list: 'vendor: Acme\n- port: sfp | count: 2\n'});
+  await s.call('set_group', {id: 'sfp', term: 'Port', role: 'traffic'});
+  await s.call('fill_cutouts', {ids: ['p1', 'p2'], ref: 'std/sfp@1', group: 'sfp'});
+  await approve(s);
+  // the rear: its own figure, aligned
+  await s.call('choose_figure', {document: 'datasheet.pdf', page: 4, view: 'face-on'});
+  await s.call('underlay_set_scale', SCALE);
+  await s.call('underlay_orthographic', {box: [100, 50, 4500, 486], width: 440, height: 43.6});
+  await s.call('underlay_set_origin', {x: 100, y: 50});
+  await s.call('submit_stage_for_review', {});
+  const device = {name: 'sw-48', chassis: {width: 440, height: 43.6, depth: 300}, groups: {psus: {term: 'PSU', role: 'service'}},
+    views: {front: {size: {w: 440, h: 43.6}}, rear: {size: {w: 440, h: 43.6}, components: {bays: [
+      {id: 'psu-1', at: [366.6, 2], size: {w: 54, h: 40}, accepts: ['common/psu-ac-650@3'], group: 'psus', 'rel-pos': 1, default: 'common/psu-ac-650@3'}]}}}};
+  const rear = await reviewShown({view: s.view(), render: both(device)});
+  assert.deepEqual(rear.map(x => [x.id, x.face, x.drawn ?? false]), [['figure-alignment', 'rear', true], ['panel-over-underlay', 'rear', true]]);
+  assert.deepEqual(rear[0].rows[0], ['Figure', 'datasheet.pdf, page 4']);
+  assert.equal(rear[1].note, undefined, 'the rear is checked against its own figure');
+  s.verdict({approved: true});
+  await s.call('no_cutouts', {reason: 'The rear is one supply slot, install guide figure 6.'});
+  await approve(s);
+  await approve(s);
+  await s.call('check_parts', {list: 'vendor: Acme\n- part: common/psu-ac-650 | count: 1 | face: rear\n'});
+  await s.call('set_bay', {id: 'psu-1', x: 366.6, y: 2, w: 54, h: 40, accepts: ['common/psu-ac-650@3'], default: 'common/psu-ac-650@3'});
+  await s.call('submit_stage_for_review', {});
+  const parts = await reviewShown({view: s.view(), render: both(device)});
+  assert.deepEqual(parts[1].rows.at(-1), ['psu-1', 'a bay 54 x 40 mm, PSU 1 of psus, with common/psu-ac-650@3 in it, at 366.6, 2 mm']);
+  s.verdict({approved: true});
+  for (const face of ['top', 'bottom', 'left', 'right']) await s.call('state_face', {face, empty: SEARCHED});
+  await approve(s);
+
+  await s.call('cite_ports', {face: 'front', ids: ['p1'], document: 'datasheet.pdf', page: 2, where: 'Figure 1'});
+  await s.call('cite_ports', {face: 'front', ids: ['p2'], document: 'datasheet.pdf', page: 2});
+  await s.call('finish_proposal', {maturity: 'modelled'});
+  assert.equal((await s.call('submit_stage_for_review', {})).result.review, 'open');
+  const [ports, faces, three, state] = await reviewShown({view: s.view(), render: both(device)});
+  assert.deepEqual(ports.head, ['Port', 'Where', 'Part', 'Source']);
+  assert.deepEqual(ports.rows, [
+    ['Port 1', 'p1, on the front face', 'std/sfp@1', 'datasheet.pdf, page 2, Figure 1'],
+    ['Port 2', 'p2, on the front face', 'std/sfp@1', 'datasheet.pdf, page 2']]);
+  // each built face, and how its source can be put beside it: the page draws both, from its own image of the face
+  assert.deepEqual(faces.faces, [
+    {face: 'front', figure: 'none', note: 'Not checked against a drawing: there is no face-on figure (only a photograph).'},
+    {face: 'rear', figure: 'matched', note: null}]);
+  assert.deepEqual(three.three, {device: 'sw-48', config: 'base', missing: []});
+  assert.deepEqual(state.rows.slice(0, 3), [
+    ['Finished as', 'modelled: a clean proposal'], ['Missing', 'nothing'],
+    ['Front', 'built. Not checked against a drawing: there is no face-on figure (only a photograph).']]);
+  // nothing of the proposal's markup comes through: the page shows faces as images and builds the 3D itself
+  assert.ok(!JSON.stringify([ports, faces, three, state]).includes('<svg'));
+});

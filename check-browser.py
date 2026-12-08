@@ -4607,7 +4607,7 @@ def check_add_staged_relay(page, base):
     if "Waiting for your AI to start" not in says():
         bad.append(f"relay: with a relay and no AI yet the page says {says()!r}")
     # The relay is given every tool at once; the page refuses what is not open.
-    if not until(lambda: relay["tools"] is not None) or relay["tools"][:4] != TOOLS or relay["tools"][-2:] != ["remove_components", "submit_stage_for_review"] or "set_panel" not in relay["tools"] \
+    if not until(lambda: relay["tools"] is not None) or relay["tools"][:4] != TOOLS or relay["tools"][-2:] != ["finish_proposal", "submit_stage_for_review"] or "set_panel" not in relay["tools"] \
             or len(set(relay["tools"])) != len(relay["tools"]) or "underlay_measure" not in relay["tools"]:
         bad.append(f"relay: the relay is given {relay['tools']}")
     given = relay["tools"]
@@ -4787,7 +4787,7 @@ STAGED_CANDIDATE_SKIN = """<svg xmlns="http://www.w3.org/2000/svg" width="14.5mm
 """
 
 
-@extra("add-staged.html builds the sources, panel, ears, cutouts, silkscreen and components stages with a stand-in agent: the documents read in the tab, the provider notice once, the facts with their pages, the stop and the notice, the figure chosen and aligned by tools, the chat both ways, the drawing after each call, fade and flip, the action list, the stage reviews, the same stage and review after a reload, each opening as it is added with overlap and edge checks, a click on a part naming it in the next message, silkscreen left out by the renderer, library parts and a shared candidate placed through the parts check with the notice once, each review's table, and an approved stage reopened with only the failing later stages coming back")
+@extra("add-staged.html builds every stage, from the sources to the audit, with a stand-in agent: the documents read in the tab, the provider notice once, the facts with their pages, the stop and the notice, the figure chosen and aligned by tools, the chat both ways, the drawing after each call, fade and flip, the action list, the stage reviews, the same stage and review after a reload, each opening as it is added with overlap and edge checks, a click on a part naming it in the next message, silkscreen left out by the renderer, library parts and a shared candidate placed through the parts check with the notice once, each review's table, the rear built by the same stages with its own figure and a supply bay, the four other faces stated, the audit with every port beside its source, each face beside its source at one scale and the device in 3D ending in a clean proposal, and an approved stage reopened with only the failing later stages coming back")
 def check_add_staged(page, base):
     bad = []
     page.on("pageerror", lambda e: bad.append(f"staged: uncaught {e}"))
@@ -5113,7 +5113,8 @@ def check_add_staged(page, base):
     if tools() != ["set_ears", "add_kit", "remove_kit", "submit_stage_for_review"]:
         bad.append(f"staged: the ears stage's tools are {tools()}")
     if stages() != [["sources", "approved"], ["panel", "approved"], ["ears", "open"], ["cutouts", "waiting"],
-                    ["silkscreen", "waiting"], ["components", "waiting"]]:
+                    ["silkscreen", "waiting"], ["components", "waiting"], ["rear-panel", "waiting"], ["rear-cutouts", "waiting"],
+                    ["rear-silkscreen", "waiting"], ["rear-components", "waiting"], ["faces", "waiting"], ["audit", "waiting"]]:
         bad.append(f"staged: the stage list reads {stages()}")
     got = agent("submit_stage_for_review")
     if got.get("result", {}).get("review") != "not open" or "built into the face or separate" not in str(got["result"].get("failures")):
@@ -5376,9 +5377,139 @@ def check_add_staged(page, base):
     if "may be redrawn after the proposal is submitted" not in told or "your choice to carry on" in told:
         bad.append(f"staged: the components review says of the shared candidate: {told!r}")
     got = approve()
-    if got != {"type": "verdict", "stage": "components", "approved": True, "next": None}:
+    if got != {"type": "verdict", "stage": "components", "approved": True, "next": "rear-panel"}:
         bad.append(f"staged: the approval of the components reached the agent as {got}")
+
+    # 14b. THE REAR FACE, THE OTHER FOUR FACES AND THE AUDIT (Portrayal #1996).
+    # The rear is built by the front's stages again, after the front, with a
+    # figure of its own; a supply slot is a bay filled from the library. The
+    # four other faces are stated in one stage. The audit lists every port by
+    # name beside its source, shows each face beside its source over the same
+    # millimetres and the device in 3D, and a build that passes it is a clean
+    # proposal. Every check is the library's own lint, in this browser.
+    page.wait_for_selector("#stagedStage[data-stage='rear-panel'][data-state='open']", timeout=READY_MS)
+    page.wait_for_selector("#stagedDrawing[data-face='rear']", timeout=READY_MS)
+    if page.get_attribute("#stagedFaces button[data-face='rear']", "aria-pressed") != "true" or page.query_selector("#stagedDrawing .source-underlay"):
+        bad.append("staged: the drawing did not turn to the rear, or it shows the front's figure under a rear that has none")
+    if "choose_figure" not in tools() or "leave_face_out" not in tools() or "set_cutout" in tools():
+        bad.append(f"staged: the stage that opens the rear offers {tools()}")
+    got = agent("choose_figure", {"document": "face.png", "page": 1, "figure": "rear view", "view": "face-on"})
+    if (got.get("result") or {}).get("face") != "rear":
+        return bad + [f"staged: the rear's figure was not chosen for the rear: {got}"]
+    agent("underlay_set_scale", {"fit": [{"a": {"x": 60, "y": 70}, "b": {"x": 940, "y": 70}, "mm": 440}],
+                                 "proof": {"a": {"x": 60, "y": 70}, "b": {"x": 60, "y": 230}, "mm": 80}})
+    agent("underlay_orthographic", {"box": [60, 70, 940, 230], "width": 440, "height": 80})
+    agent("underlay_set_origin", {"x": 60, "y": 70})
+    drawn(actions())
+    page.wait_for_selector("#stagedUnderlayStatus[data-figure='proved'][data-use='measure']", timeout=READY_MS)
+    page.wait_for_selector("#stagedDrawing svg .source-underlay image", state="attached", timeout=READY_MS)
+    page.wait_for_selector("#stagedDrawing image.staged-model", state="attached", timeout=READY_MS)
+    rear_at = figure_at()
+    # the rear's figure lies where the rear's own alignment put it; the front's is where the front's left it
+    page.click("#stagedFaces button[data-face='front']")
+    page.wait_for_selector("#stagedDrawing[data-face='front'] .staged-part[data-part='p1']", state="attached", timeout=READY_MS)
+    if (rear_at or {}).get("x") != -30 or (figure_at() or {}).get("x") != -32:
+        bad.append(f"staged: the rear's figure lies at {rear_at} and the front's at {figure_at()}: each face keeps its own")
+    page.click("#stagedFaces button[data-face='rear']")
+    page.wait_for_selector("#stagedDrawing[data-face='rear']", timeout=READY_MS)
+    if agent("submit_stage_for_review").get("result", {}).get("review") != "open":
+        return bad + ["staged: the rear's first stage did not open its review with the figure aligned"]
+    page.wait_for_selector("#stagedReview[data-stage='rear-panel']:not([hidden])", timeout=READY_MS)
+    got = approve()
+    if got != {"type": "verdict", "stage": "rear-panel", "approved": True, "next": "rear-cutouts"}:
+        bad.append(f"staged: the approval of the rear's first stage reached the agent as {got}")
+    agent("no_cutouts", {"reason": "The rear is one supply slot and a blank plate, install guide figure 6."})
+    agent("submit_stage_for_review")
+    if approve().get("next") != "rear-silkscreen":
+        return bad + ["staged: the rear's cutouts were not approved"]
+    agent("set_legend", {"id": "psu-label", "text": "PSU 1", "x": 393.6, "y": 18, "size": 1.6, "for": "psu-1"})
+    agent("submit_stage_for_review")
+    if approve().get("next") != "rear-components":
+        return bad + ["staged: the rear's silkscreen was not approved"]
+    got = agent("check_parts", {"list": "vendor: Acme\nmodel: SW-48\n- part: common/psu-ac-650 | count: 1 | face: rear\n"}).get("result") or {}
+    if [(l.get("group"), l.get("ref")) for l in got.get("lines", [])] != [("in-library", "common/psu-ac-650@3")]:
+        return bad + [f"staged: the parts check for the rear answers {got.get('lines')}"]
+    agent("set_group", {"id": "psus", "term": "PSU", "role": "service"})
+    at = actions()
+    got = agent("set_bay", {"id": "psu-1", "x": 366.6, "y": 20, "w": 54, "h": 40, "accepts": ["common/psu-ac-650@3"],
+                            "default": "common/psu-ac-650@3", "group": "psus", "number": 1})
+    if (got.get("result") or {}).get("face") != "rear":
+        return bad + [f"staged: the supply bay was not written on the rear: {got}"]
+    drawn(at + 1)
+    page.click(f"#stagedActions button[data-index='{at}']")
+    areas = page.evaluate("() => [...document.querySelectorAll('#stagedDrawing .staged-part')].map(n => [n.dataset.kind, n.dataset.part])")
+    if outline() != [366.6, 20, 54, 40] or areas != [["legend", "psu-label"], ["bay", "psu-1"]]:
+        bad.append(f"staged: on the rear the bay is outlined at {outline()} and what can be pointed at is {areas}")
+    got = agent("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "open":
+        return bad + [f"staged: the rear's components did not open their review: {got.get('result', {}).get('failures')}"]
+    page.wait_for_selector("#stagedReview[data-stage='rear-components']:not([hidden])", timeout=READY_MS)
+    page.wait_for_selector("#stagedReviewShows[data-shown]", timeout=READY_MS)
+    if ["psu-1", "a bay 54 x 40 mm, PSU 1 of psus, with common/psu-ac-650@3 in it, at 366.6, 20 mm"] not in table("components-list"):
+        bad.append(f"staged: the rear's components review reads {table('components-list')}")
+    if approve().get("next") != "faces":
+        return bad + ["staged: the rear's components were not approved"]
+
+    page.wait_for_selector("#stagedStage[data-stage='faces'][data-state='open']", timeout=READY_MS)
+    page.wait_for_selector("#stagedDrawing[data-face='front']", timeout=READY_MS)        # the work left the rear, and so did the drawing
+    searched = "No view of this face in the datasheet or the install guide; every figure caption on pages 1 to 12 was read."
+    for face in ("top", "bottom", "left", "right"):
+        agent("state_face", {"face": face, "empty": searched})
+    if agent("submit_stage_for_review").get("result", {}).get("review") != "open":
+        return bad + ["staged: the four other faces did not open their review once each was stated"]
+    page.wait_for_selector("#stagedReviewShows[data-shown]", timeout=READY_MS)
+    if table("faces-list")[:1] != [["Top", f"440 x 300 mm. {searched}"]] or len(table("faces-list")) != 4:
+        bad.append(f"staged: the review of the four other faces reads {table('faces-list')}")
+    if approve().get("next") != "audit":
+        return bad + ["staged: the four other faces were not approved"]
+
+    page.wait_for_selector("#stagedStage[data-stage='audit'][data-state='open']", timeout=READY_MS)
+    got = agent("submit_stage_for_review").get("result", {})
+    if [f.get("check") for f in got.get("failures", [])] != ["audit-ports-cited", "audit-clean"] or page.is_visible("#stagedAudit"):
+        bad.append(f"staged: an audit with no port cited and nothing said of how it is finished answers {got.get('failures')}")
+    agent("cite_ports", {"face": "front", "ids": ["p1", "p2", "p3"], "document": "sheet.pdf", "page": 1, "where": "the port table"})
+    agent("finish_proposal", {"maturity": "modelled"})
+    got = agent("submit_stage_for_review").get("result", {})
+    if got.get("review") != "open" or got.get("passed") is not True:
+        return bad + [f"staged: the audit did not pass on a whole device: {got.get('failures')}"]
+    page.wait_for_selector("#stagedReview[data-stage='audit']:not([hidden])", timeout=READY_MS)
+    page.wait_for_selector("#stagedReviewShows[data-shown]", timeout=4 * READY_MS)
+    rows = table("ports-by-name")
+    if rows[:2] != [["Port", "Where", "Part", "Source"], ["Port 1", "p1, on the front face", "std/sfp@1", "sheet.pdf, page 1, the port table"]] or len(rows) != 4:
+        bad.append(f"staged: the audit's ports read {rows}")
+    # each face beside its source, over the same millimetres: the source is cut to the box the face's own drawing has
+    pairs = page.evaluate("""() => [...document.querySelectorAll('#stagedAuditFaces .staged-pair')].map(p => {
+        const img = p.querySelector('figure img'), src = p.querySelector("figure[data-source='matched'] svg");
+        const fig = src?.querySelector('.source-underlay image');
+        const a = img.getBoundingClientRect(), b = src?.getBoundingClientRect();
+        return [p.dataset.face, p.dataset.figure, src?.getAttribute('viewBox'), Math.abs(img.naturalWidth / img.naturalHeight - 440 / 96) < 0.02,
+                !!b && Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1, fig && [+fig.getAttribute('x'), +fig.getAttribute('width')]];
+    })""")
+    # a 440 x 80 mm face is drawn from 16 mm above its top edge, where its band is: both pictures hold that box,
+    # at one size on the page, and each face's figure lies where that face's own alignment put it
+    want = [["front", "matched", "0 -16 440 96", True, True, [-32, 500]],
+            ["rear", "matched", "0 -16 440 96", True, True, [-30, 500]]]
+    if pairs != want or not page.is_visible("#stagedAudit") or page.get_attribute("#stagedAudit", "data-faces") != "2":
+        bad.append(f"staged: the audit's faces beside their sources are {pairs}: [face, figure, the source's box, the face's image has that shape, same size on the page, where the figure lies]")
+    # the device in 3D, built by the viewer the site already has, from the same drawing
+    try:
+        page.wait_for_selector("#staged3d[data-device='sw-48'] canvas", timeout=4 * READY_MS)
+    except Exception:
+        return bad + [f"staged: the audit did not build the device in 3D: {page.text_content('#staged3dSays')!r}"]
+    canvas = page.evaluate("() => { const c = document.querySelector('#staged3d canvas'); return [c.width > 100, c.height > 100]; }")
+    state = table("proposal-state")
+    fin = page.evaluate("() => { const f = window.addStaged.session.view().finished; return [f.maturity, f.clean, Object.values(f.faces).join(' ')]; }")
+    if canvas != [True, True] or state[:2] != [["Finished as", "modelled: a clean proposal"], ["Missing", "nothing"]] \
+            or fin != ["modelled", True, "built built stated stated stated stated"] or page.is_visible("#staged3dSays"):
+        bad.append(f"staged: the audit's 3D canvas is {canvas}, its state reads {state[:2]} and the session says {fin}")
+    if "maturity: modelled" not in page.evaluate("() => window.addStaged.session.view().files[0].text"):
+        bad.append("staged: the proposal the audit passed does not say it is modelled")
+    got = approve()
+    if got != {"type": "verdict", "stage": "audit", "approved": True, "next": None}:
+        bad.append(f"staged: the approval of the audit reached the agent as {got}")
     page.wait_for_selector("#stagedStage[data-state='done']", timeout=READY_MS)
+    if page.is_visible("#stagedAudit") or page.query_selector("#staged3d canvas"):
+        bad.append("staged: the audit's faces and its 3D view stay up after the review is answered")
 
     # 15. ONLY A LATER STAGE THAT NOW FAILS COMES BACK. The person reopens the
     # panel and has it made 100 mm wide. The ears and the silkscreen still
@@ -5387,23 +5518,23 @@ def check_add_staged(page, base):
     # are the open stage, with what they held.
     page.click("#stagedStages [data-reopen='panel']")
     got = hears()
-    if got.get("kept") != ["ears", "cutouts", "silkscreen", "components"]:
+    if got.get("kept", [])[:4] != ["ears", "cutouts", "silkscreen", "components"] or got.get("kept", [])[-1] != "audit":
         bad.append(f"staged: reopening the panel reached the agent as {got}")
     agent("set_panel", {**panel, "width": 100})
     got = agent("submit_stage_for_review").get("result", {})
     want = [("ears", True), ("cutouts", False), ("silkscreen", True), ("components", False)]
-    if got.get("review") != "open" or [(x["stage"], x["passed"]) for x in got.get("later", [])] != want:
+    if got.get("review") != "open" or [(x["stage"], x["passed"]) for x in got.get("later", [])][:4] != want:
         return bad + [f"staged: the reopened panel's submission answers {got}"]
     page.wait_for_selector("#stagedReview[data-stage='panel']:not([hidden])", timeout=READY_MS)
-    if later() != [[a, str(b).lower()] for a, b in want] or "back to review" not in page.text_content("#stagedReviewLaterSays"):
+    if later()[:4] != [[a, str(b).lower()] for a, b in want] or "back to review" not in page.text_content("#stagedReviewLaterSays"):
         bad.append(f"staged: the review does not say which stages will come back: {later()} {page.text_content('#stagedReviewLaterSays')!r}")
     got = approve()
     back = [r.get("stage") for r in got.get("returned", [])]
-    if (got.get("stage"), got.get("next"), back) != ("panel", "cutouts", ["cutouts", "components"]) or not got["returned"][0].get("failures"):
+    if (got.get("stage"), got.get("next"), back[:2]) != ("panel", "cutouts", ["cutouts", "components"]) or not got["returned"][0].get("failures"):
         bad.append(f"staged: the approval that sends the cutouts and the components back reached the agent as {got}")
     page.wait_for_selector("#stagedStage[data-stage='cutouts'][data-state='open']", timeout=READY_MS)
-    if stages() != [["sources", "approved"], ["panel", "approved"], ["ears", "approved"], ["cutouts", "open"],
-                    ["silkscreen", "approved"], ["components", "waiting"]]:
+    if stages()[:6] != [["sources", "approved"], ["panel", "approved"], ["ears", "approved"], ["cutouts", "open"],
+                        ["silkscreen", "approved"], ["components", "waiting"]]:
         bad.append(f"staged: after the approval the stage list reads {stages()}")
     if "approved and protected" not in agent("set_ears", {"ears": "none", "source": "x"}).get("refused", ""):
         bad.append("staged: the ears stage passed its checks again and was opened all the same")

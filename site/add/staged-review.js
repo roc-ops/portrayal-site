@@ -15,6 +15,15 @@
 //           drawing, or the table could not be made
 //   drawn   true when the kit drew a picture for it
 //
+//   face    'rear' when the review is of a rear stage
+//   head    the table's column names, for the audit's ports
+//   faces   for the audit: [{face, figure: 'matched' | 'beside' | 'none', note}],
+//           each built face and how its source can be put beside it. `matched`
+//           is a figure that may be measured, so the page cuts it to the same
+//           millimetres as the face
+//   three   for the audit: {device, config, missing}, the device the page
+//           builds in 3D, and the faces it lacks
+//
 // THE PICTURE IS NOT PASSED ON. The kit's picture holds the proposal's own
 // SVG, a stranger's markup. The page shows the face in its own drawing, as an
 // image (staged-drawing.js), so a review's picture is said to be on the
@@ -34,9 +43,17 @@ export async function reviewShown({view, render}) {
   return content.shows.map(s => ({
     id: s.id,
     says: s.says,
-    rows: s.facts ? s.facts.map(f => [f.name, f.value, f.source ?? '']) : (s.figures ?? []).map(f => [f.name, f.value]),
+    // the face the review is of: a rear stage's review is about the rear
+    ...(review.face === 'rear' ? {face: 'rear'} : {}),
+    rows: s.facts ? s.facts.map(f => [f.name, f.value, f.source ?? ''])
+      : s.ports ? s.ports.map(p => [p.name, `${p.id}, on the ${p.face} face`, p.part, p.source ?? 'no source named'])
+        : (s.figures ?? []).map(f => [f.name, f.value]),
+    ...(s.ports ? {head: ['Port', 'Where', 'Part', 'Source']} : {}),
     ...(s.gaps?.length ? {gaps: s.gaps.map(g => [g.name, g.note])} : {}),
     ...(s.note ? {note: s.note} : {}),
     ...(s.picture ? {drawn: true} : {}),
+    // the audit (Portrayal #1996): which faces to put beside their sources, and the device for the 3D view
+    ...(s.faces ? {faces: s.faces.map(f => ({face: f.face, figure: f.figure, note: f.note ?? null}))} : {}),
+    ...(s.three ? {three: {device: s.three.device, config: s.three.config, missing: s.missing ?? []}} : {}),
   }));
 }

@@ -44,6 +44,8 @@
 // THE KEY is sent to PROVIDER and nowhere else: this file has no other
 // address in it, and the page's Content-Security-Policy allows no other.
 
+import {rearWords} from './staged-session.js';
+
 export const PROVIDER = 'https://api.anthropic.com/v1/messages';
 export const MODEL = 'claude-opus-5-5';
 const VERSION = '2026-10-21';
@@ -119,6 +121,7 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
   function stageBrief(stage) {
     return [
       `<stage id="${stage.id}" title="${stage.title}">`,
+      ...(rearWords(stage) ? [rearWords(stage)] : []),
       `This stage produces: ${stage.produces}`,
       `The page checks, when you submit: ${stage.checks.map(c => c.says).join(' ')}`,
       `Tools open in this stage: ${session.tools().map(t => t.name).join(', ')}`,

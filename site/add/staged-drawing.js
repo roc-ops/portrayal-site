@@ -80,3 +80,14 @@ export function stageDrawing({model, underlay, fade = 0.35, highlight = null, pa
   }
   return svg('svg', {xmlns: NS, viewBox: around(boxes), 'data-frame': 'mm'}, kids);
 }
+
+/**
+ * A face's source alone, cut to the face's own box, for the audit: `box` is the
+ * faceBox of the face it is shown beside, so the two pictures hold the same
+ * millimetres and can be compared side by side (Portrayal #1996). No grid.
+ */
+export function sourcePicture({href, placement, box}) {
+  const {x, y, width, height} = box;
+  return svg('svg', {xmlns: NS, viewBox: `${x} ${y} ${width} ${height}`, 'data-frame': 'mm'},
+             [underlayLayer({href, placement, grid: false})]);
+}
