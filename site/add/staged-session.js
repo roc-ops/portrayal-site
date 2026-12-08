@@ -5,15 +5,21 @@
 // (createStagedBuild); this adds what a page needs round them. Pure: no DOM,
 // no storage of its own and no model, so tests/add/ holds it under Node.
 //
-//   const s = await createSession({stages, lint, store});
-//   await s.start({vendor, name, manufacturer, model});
+//   const s = await createSession({stages, lint, store, host});
+//
+// THERE IS NO START FORM (Portrayal #1992). The work opens on the first build
+// stage, the sources and the facts, and the agent names the device with that
+// stage's set_device tool. view().device is null until it has.
 //
 // FOR AN AGENT CONNECTION
 //   s.tools({chat})       [{name, description, inputSchema}], as they stand now.
 //                         They change with the stage and its review, so ask
 //                         again after every call and every event.
 //   await s.call(name, a) {ok: true, result} or {ok: false, refused: '<why>'},
-//                         plain JSON. Never throws on agent input.
+//                         plain JSON. Never throws on agent input. The result
+//                         of look_at_page holds `image: {mediaType, data}`,
+//                         base64, for the connection to hand the model as a
+//                         picture.
 //   await s.next({timeoutMs})
 //                         the next thing from the person, or null when the
 //                         time runs out: {type: 'message', text}, or
@@ -29,32 +35,50 @@
 //
 // FOR THE PAGE
 //   s.on(fn)              fn(view) after every change; returns the unsubscribe
-//   s.view()              {notice, device, stage, review, actions, files, chat, underlay}. `review` is
-//                         the kit's open stage review or null, and is the only
-//                         thing the page shows a review from.
+//   s.view()              {notice, device, stage, review, actions, files,
+//                         sources, underlay, told, chat}. `review` is the kit's
+//                         open stage review or null, and is the only thing the
+//                         page shows a review from. `sources` is the kit's
+//                         build.sources(): the facts, the gaps, the figure, the
+//                         "Not checked against a drawing" mark, and `stops`,
+//                         what the page tells the person before anything is
+//                         drawn (the library holds the device; it is a modular
+//                         chassis).
 //   s.person(text)        what the person typed in the chat box
 //   s.verdict({approved: true}) or s.verdict({notes})
 //                         the person's answer to the open review; the kit's
 //                         answer comes back, and the agent is given the verdict
+//   s.tell('provider')    the person has read that the pages their AI reads
+//                         are sent to their model provider
+//   await s.startOver()   a new work, on the first stage
 //
-// THE SOURCE UNDERLAY. The page opens a file and renders a page of it
-// (source-load.js), then tells the session with s.figure({name, page, width,
-// height, dpi}). From then on the agent has the underlay's calls as tools,
-// underlay_set_scale to underlay_status, and view().underlay is {figure,
-// status, placement}: placement is null until a scale is set. These tools are
-// the page's, not a stage's: they are not in the action record, and they stay
-// available during a review, so a figure can be nudged while the person looks.
-// The sources stage (#1992) is where they will belong. The session keeps the
-// underlay's numbers; the page keeps the file.
+// THE HOST is what the page answers the kit's tools (createStagedBuild's
+// `host`): whether the library holds a device (`known`; knownDevice below reads
+// the build's devices.json), the documents the person gave (`list`, `text`,
+// `look`) and a figure's size in pixels (`figure`). The page keeps the files;
+// the session and the record keep none of their content.
+//
+// THE PAGES A VISITOR'S AI READS GO TO THEIR MODEL PROVIDER, so the person is
+// told once, before any page is read: read_page and look_at_page are refused
+// until s.tell('provider'). view().told.provider says whether they were, and
+// it is kept across a reload and a new device.
+//
+// THE SOURCE UNDERLAY is the kit's and the stage's (Portrayal #1992): the
+// agent chooses the figure with choose_figure and aligns it with the
+// underlay_* tools, which are gated by the stage and kept in the action
+// record. view().underlay is {figure: {name, page, width, height, dpi}, use,
+// status, placement} once a figure is chosen: placement is null until a scale
+// is set, and `use` is 'measure', 'count' or 'unsettled'.
 //
 // SAVED AFTER EVERY STEP. `store` is {load() -> doc | null, save(doc)}, both
-// async. The doc is plain JSON: {format: 1, record, chat, inbox, underlay}, where record
-// is the kit's action record. createSession reads it and replays the record
-// (no lint and no model runs), so a reload returns to the same stage, the same
-// pending review, the same chat, and whatever the agent had not been given
-// yet. `await s.saved()` resolves once everything so far is stored. A saved
-// work the kit can no longer replay is left in the store untouched, the
-// session opens empty, and view().notice says why.
+// async. The doc is plain JSON: {format: 2, record, chat, inbox, told}, where
+// record is the kit's action record. createSession reads it and replays the
+// record (no lint, no model and no host runs), so a reload returns to the same
+// stage, the same pending review, the same chat, and whatever the agent had
+// not been given yet. `await s.saved()` resolves once everything so far is
+// stored. A saved work the kit can no longer replay is left in the store
+// untouched until the person starts over, the session opens on a new work, and
+// view().notice says why.
 //
 // THE PAGE, NOT THE AGENT, DECIDES WHEN A REVIEW OPENS. The agent has one way
 // to ask, submit_stage_for_review, and the kit opens the review only when the
@@ -62,7 +86,6 @@
 // once and never waits for the person: the verdict arrives like a typed
 // message, through next (or wait_for_person).
 import {createStagedBuild, replayRecord} from './kit.js';
-import {createUnderlay, callUnderlay, CALLS as UNDERLAY_CALLS} from './underlay.js';
 import {capitalise} from './words.js';
 import {stageActions} from './staged-actions.js';
 
@@ -96,19 +119,30 @@ const CHAT_TOOLS = [
                   properties: {text: {type: 'string', minLength: 1, description: 'What to say, in plain words.'}}},
   },
 ];
-const snake = name => name.replace(/[A-Z]/g, c => `_${c.toLowerCase()}`);
-// underlay_set_scale -> setScale, and so on, from the underlay's own call table
-const UNDERLAY = new Map(Object.keys(UNDERLAY_CALLS).map(call => [`underlay_${snake(call)}`, call]));
-const UNDERLAY_TOOLS = [...UNDERLAY].map(([name, call]) => ({
-  name,
-  description: `The source underlay: ${UNDERLAY_CALLS[call]} Points are in figure pixels, x right and y down from the `
-    + 'figure\'s top-left; answers are in millimetres.',
-  inputSchema: {type: 'object'},
-}));
+const UNTOLD = 'the person has not been told yet that the pages you read are sent to their model provider. '
+  + 'The page shows them the notice: ask them to press OK on it, then read again';
+
+const HELD = 'This browser holds saved work that could not be reopened, so nothing is built until the person decides. '
+  + 'They can start a new device on the page.';
+
+const fold = v => String(v ?? '').trim().toLowerCase();
+/** The library's entry for a device, {ref}, or null. `devices` is the build's
+ *  devices.json list. A device is held when its folder is, or when one of the
+ *  same maker and model is, whatever folder the agent chose. */
+export function knownDevice(devices, {vendor, name, manufacturer, model}) {
+  const d = devices.find(x => x.ns === vendor && x.name === name)
+    ?? devices.find(x => fold(x.manufacturer) === fold(manufacturer) && fold(x.model) === fold(model));
+  return d ? {ref: `${d.ns}/${d.name}`} : null;
+}
+
 const NOTHING_YET = {type: 'nothing-yet', say: 'Nobody has typed yet. Call wait_for_person again straight away.'};
 
-export async function createSession({stages, lint, lintOptions, store, waitMs = WAIT_MS}) {
-  let build = null;
+export async function createSession({stages, lint, lintOptions, store, host = {}, waitMs = WAIT_MS}) {
+  const told = {provider: false};
+  // no page of a document leaves for the model before the person was told
+  const once = read => read && (async a => { if (!told.provider) throw new Error(UNTOLD); return read(a); });
+  const options = {stages, lint, lintOptions, host: {...host, text: once(host.text), look: once(host.look)}};
+  let build = createStagedBuild(options);
   const listeners = new Set();
   const chat = [];        // [{from: 'person' | 'agent', text}], as the page shows it
   const inbox = [];       // what the person did that the agent has not been given yet
@@ -139,14 +173,6 @@ export async function createSession({stages, lint, lintOptions, store, waitMs = 
       return {ok: true, result: 'said'};
     },
   };
-
-  let underlay = null;    // {figure, u}: the open figure and its underlay
-  function callFigure(call, args) {
-    const got = callUnderlay(underlay.u, call, args);
-    changed();
-    // an answer that is only a refusal reads as every other refusal does
-    return got.ok === false && Object.keys(got).length === 2 ? {ok: false, refused: got.error} : {ok: true, result: got};
-  }
 
   async function submit() {
     const r = await build.submit();
@@ -185,61 +211,63 @@ export async function createSession({stages, lint, lintOptions, store, waitMs = 
   }
 
   let notice = '';
+  let held = false;       // the store holds work this page could not reopen
   let saving = Promise.resolve();
   function save() {
-    if (!build) return;
-    const doc = {format: 1, record: build.record(), chat: chat.map(c => ({...c})), inbox: inbox.map(e => ({...e})),
-                 underlay: underlay ? {figure: {...underlay.figure}, state: underlay.u.state()} : null};
+    if (held) return;       // work that could not be reopened stays as it was saved
+    const doc = {format: 2, record: build.record(), chat: chat.map(c => ({...c})), inbox: inbox.map(e => ({...e})), told: {...told}};
     saving = saving.then(() => store.save(doc)).catch(e => { notice = `This work could not be saved in the browser: ${e.message}`; });
   }
 
   const saved = await store.load();
   if (saved) {
     try {
-      if (saved.format !== 1) throw new Error(`it is in format ${JSON.stringify(saved.format)}, and this page reads format 1`);
-      build = await replayRecord(saved.record, {stages, lint, lintOptions});
+      if (saved.format !== 2) throw new Error(`it is in format ${JSON.stringify(saved.format)}, and this page reads format 2`);
+      build = await replayRecord(saved.record, options);
       chat.push(...(saved.chat ?? []));
       inbox.push(...(saved.inbox ?? []));
-      if (saved.underlay) underlay = {figure: saved.underlay.figure, u: createUnderlay(saved.underlay.state)};
+      Object.assign(told, saved.told);
     } catch (e) {
-      build = null;
+      held = true;
       notice = `The work saved in this browser could not be reopened: ${e.message}. It stays saved until you start a new device.`;
     }
   }
 
-  const view = () => ({
-    notice,
-    device: build ? build.record().device : null,
-    stage: build ? build.stage() : null,
-    review: build ? build.review() : null,
-    actions: build ? listed() : [],
-    files: build ? build.files() : [],
-    underlay: underlay ? {figure: {...underlay.figure}, status: underlay.u.status(),
-                          placement: underlay.u.status().pxPerMm ? underlay.u.placement() : null} : null,
-    chat: chat.map(c => ({...c})),
-  });
+  function view() {
+    const sources = build.sources();
+    const f = sources.figure;
+    return {
+      notice,
+      device: build.record().device,
+      stage: build.stage(),
+      review: build.review(),
+      actions: listed(),
+      files: build.files(),
+      sources,
+      underlay: f ? {figure: {name: f.document, page: f.page, width: f.width, height: f.height, dpi: f.dpi ?? null},
+                     use: f.use, status: f.status, placement: f.status.placement} : null,
+      told: {...told},
+      chat: chat.map(c => ({...c})),
+    };
+  }
   const changed = () => { save(); const v = view(); for (const fn of listeners) fn(v); };
 
   return {
-    async start(device) {
-      build = createStagedBuild({stages, device, lint, lintOptions});
+    async startOver() {
+      build = createStagedBuild(options);
+      held = false;
       notice = '';
       chat.length = 0;
       inbox.length = 0;
-      underlay = null;
       changed();
     },
     tools({chat: withChat = false} = {}) {
-      const own = build ? build.tools() : [];
-      return [...(withChat ? CHAT_TOOLS : []), ...(own.length ? [...own, SUBMIT_TOOL] : []), ...(underlay ? UNDERLAY_TOOLS : [])];
+      const own = held ? [] : build.tools();
+      return [...(withChat ? CHAT_TOOLS : []), ...(own.length ? [...own, SUBMIT_TOOL] : [])];
     },
     async call(name, args) {
       if (Object.hasOwn(CHAT, name)) return CHAT[name](args);
-      if (!build) return {ok: false, refused: 'No device is started yet. The person starts one on the page.'};
-      if (UNDERLAY.has(name)) {
-        return underlay ? callFigure(UNDERLAY.get(name), args)
-          : {ok: false, refused: `${name}: no figure is open. The person opens a PDF or an image on the page.`};
-      }
+      if (held) return {ok: false, refused: HELD};
       const r = name === SUBMIT ? await submit() : await build.call(name, args);
       changed();
       return r;
@@ -252,12 +280,13 @@ export async function createSession({stages, lint, lintOptions, store, waitMs = 
       changed();
     },
     verdict,
-    figure({name, page, width, height, dpi}) {
-      underlay = {figure: {name, page, width, height, dpi}, u: createUnderlay({width, height})};
+    tell(what) {
+      if (!Object.hasOwn(told, what)) throw new TypeError(`there is nothing named ${what} to tell the person`);
+      told[what] = true;
       changed();
     },
     saved: () => saving,
-    record: () => (build ? build.record() : null),
+    record: () => build.record(),
     on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
     view,
   };

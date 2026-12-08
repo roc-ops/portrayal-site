@@ -4,28 +4,37 @@
 // it shows comes from session.view(); everything a person does goes in through
 // session.person and session.verdict. It holds no stage instructions.
 //
+// THE PERSON GIVES DOCUMENTS, NOT A DEVICE (Portrayal #1992). There is no start
+// form: the work opens on the sources stage, the person adds their PDFs and
+// images, and the agent names the device, states the facts and chooses and
+// aligns the figure with that stage's tools. The page keeps the files
+// (staged-sources.js) and shows what the agent read from them: the facts with
+// their document and page, the gaps, and what stops the work.
+//
 // AN AGENT CONNECTION ATTACHES TO THE SESSION, not to this file: `ready`
 // resolves to {session}, and a connection module (the API key, #1990; the
 // relay, #1991) takes the session from there. window.addStaged is the same
 // object, for the browser check's stand-in agent and for trying a call from
 // the console.
 import {$, el} from './dom.js';
-import {loadStages, lintProposal, renderProposal, warmUp} from './kit.js';
-import {createSession} from './staged-session.js';
+import {loadStages, lintProposal, renderProposal, warmUp, DIST_URL} from './kit.js';
+import {createSession, knownDevice} from './staged-session.js';
 import {browserStore} from './staged-store.js';
-import {openSource} from './source-load.js';
+import {createSources} from './staged-sources.js';
 import {stageDrawing, withoutSilkscreen, faceBox} from './staged-drawing.js';
 
 const WHO = {person: 'You', agent: 'AI', review: 'Review'};
-const slug = s => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
+const FACTS = {'part-numbers': 'Part numbers', width: 'Width', height: 'Height', depth: 'Depth', 'rack-units': 'Rack units',
+  weight: 'Weight', power: 'Power', airflow: 'Airflow'};
+const cited = s => (s?.document ? `${s.document}, page ${s.page}${s.where ? `, ${s.where}` : ''}` : '');
 
 const store = browserStore();
+const docs = createSources({store});
 let session = null;
-let figure = null;        // {href, name, page, pages, source}: the rendered figure on show
+let figure = null;        // {key, href}: the chosen figure's page, rendered, or null while it is not in this browser
 let model = null;         // {key, text, href, box}: the face drawn now; key is the files it came from and the silkscreen choice
 let selected = null;      // the action whose change is highlighted, by index
 let drawRun = 0;
-let asking = false;       // the start form is up over saved work, because the person asked for it
 
 // ---- the drawing ---------------------------------------------------------------
 const fade = () => +$('stagedFade').value / 100;
@@ -35,7 +44,8 @@ function compose(view) {
   const action = view.actions.find(a => a.index === selected);
   const drawing = stageDrawing({
     model: model && {href: model.href, box: model.box},
-    underlay: figure && view.underlay ? {href: figure.href, placement: view.underlay.placement} : null,
+    // under the model only once it may be measured; an angled figure is never drawn to scale
+    underlay: figure && view.underlay && view.underlay.use !== 'count' ? {href: figure.href, placement: view.underlay.placement} : null,
     fade: fade(),
     highlight: action?.change ? {box: action.change.box, index: action.index} : null,
   });
@@ -76,49 +86,80 @@ async function draw(view) {
 
 // ---- the figure ----------------------------------------------------------------
 function underlayWords(view) {
-  if (!view.underlay) return 'No figure is open. The file you choose is read in this tab and is sent nowhere.';
-  const {figure: f, status: st} = view.underlay;
-  const lines = [`${f.name || 'Figure'}${f.page ? `, page ${f.page}` : ''}: ${f.width} x ${f.height} px${f.dpi ? ` at ${f.dpi} dpi` : ''}`];
-  if (!figure) lines.push('The file is not in this browser any more: choose it again to see it under the model.');
-  if (!st.pxPerMm) lines.push('Not scaled to millimetres yet, so it is not drawn under the model.');
+  const src = view.sources;
+  if (!view.underlay) return src.unchecked ?? 'No figure is chosen yet. Your AI chooses the figure of the front face from your documents.';
+  const {figure: f, status: st, use} = view.underlay;
+  const lines = [`${f.name}, page ${f.page}: ${f.width} x ${f.height} px${f.dpi ? ` at ${f.dpi} dpi` : ''}`];
+  if (!figure) lines.push('That document is not in this browser any more: add it again to see the figure under the model.');
+  if (use === 'count') lines.push(src.unchecked);
+  else if (!st.pxPerMm) lines.push('Not scaled to millimetres yet, so it is not drawn under the model.');
   else if (st.proof?.ok) lines.push(`Scaled and proved: ${st.proof.mm} mm measures ${st.proof.measured} mm.`);
   else lines.push('The scale is not proved, so nothing is measured on this figure.');
-  if (st.orthographic) lines.push(st.orthographic.message);
+  if (use !== 'count' && st.orthographic) lines.push(st.orthographic.message);
   return lines.join('\n');
 }
 
-async function render(source, page) {
-  const r = await source.render(page);
-  const blob = await new Promise(ok => r.canvas.toBlob(ok, 'image/png'));
-  if (figure) URL.revokeObjectURL(figure.href);
-  figure = {href: URL.createObjectURL(blob), name: source.name, page: r.page, pages: source.pages, source, shown: r};
-  $('stagedSourcePage').max = source.pages;
-  $('stagedSourcePage').value = r.page;
-  return r;
+// The page of the document the agent chose, rendered once and drawn as the
+// underlay. Until it is there, and when the file is gone, nothing is drawn.
+let figureRun = 0;
+async function showFigure(view) {
+  const f = view.underlay?.figure;
+  const key = f ? `${f.name}#${f.page}` : null;
+  if ((figure?.key ?? null) === key) return;
+  const run = ++figureRun;
+  figure = null;
+  let href = null;
+  try { href = f ? await docs.href(f.name, f.page) : null; } catch { href = null; }
+  if (run !== figureRun) return;
+  figure = href ? {key, href} : null;
+  const now = session.view();
+  $('stagedUnderlayStatus').textContent = underlayWords(now);
+  compose(now);
 }
 
-// A figure the person chose: kept in this browser, and told to the session,
-// which starts a new underlay for it.
-async function openFigure(file, page = 1) {
-  try {
-    const source = await openSource(file);
-    const r = await render(source, page);
-    await store.saveFigure({file, name: file.name, type: file.type});
-    session.figure({name: source.name, page: r.page, width: r.width, height: r.height, dpi: r.dpi});
-  } catch (e) {
-    $('stagedUnderlayStatus').textContent = `Could not open: ${e.message}`;
+// ---- the documents --------------------------------------------------------------
+function showSources(view) {
+  const list = docs.listed();
+  const box = $('stagedSources');
+  box.dataset.count = String(list.length);
+  box.replaceChildren(...list.map(d => el('li', {text: `${d.document} (${d.kind === 'pdf' ? `PDF, ${d.pages} page${d.pages === 1 ? '' : 's'}` : 'image'})`})));
+  // told once, when there is first something for the AI to read
+  const notice = $('stagedProvider');
+  notice.dataset.told = String(view.told.provider);
+  notice.hidden = view.told.provider || !list.length;
+}
+
+async function addSources(files) {
+  const status = $('stagedSourceStatus');
+  for (const file of files) {
+    status.textContent = `Opening ${file.name}…`;
+    try { await docs.add(file); } catch (e) { status.textContent = `Could not open: ${e.message}`; return; }
   }
+  status.textContent = 'The files you add are opened in this tab and kept in this browser. Portrayal receives nothing.';
+  figure = null;          // a document added again brings its figure back
+  show(session.view());
 }
 
-// After a reload: the session still has the underlay's numbers, and the file
-// is in the store, so the same page is rendered again and nothing is reset.
-async function reopenFigure(view) {
-  const kept = await store.loadFigure();
-  if (!kept || kept.name !== view.underlay.figure.name) return;
-  try {
-    const source = await openSource(new File([kept.file], kept.name, {type: kept.type}));
-    await render(source, view.underlay.figure.page ?? 1);
-  } catch { figure = null; }
+// ---- what the documents say -----------------------------------------------------
+function showFacts(view) {
+  const src = view.sources;
+  const d = src.device;
+  const rows = [
+    ...(d ? [['Manufacturer', d.manufacturer, cited(d.source)], ['Model', d.model, cited(d.source)]] : []),
+    ...src.facts.map(f => [FACTS[f.fact] ?? f.fact, f.value, cited(f)]),
+  ];
+  $('stagedFactRows').replaceChildren(...rows.map(([name, value, source]) =>
+    el('tr', {}, [el('th', {scope: 'row', text: name}), el('td', {text: value}), el('td', {text: source})])));
+  $('stagedGaps').replaceChildren(...src.gaps.map(g => el('li', {text: `${FACTS[g.fact] ?? g.fact}: ${g.note}`})));
+  $('stagedGapsTitle').hidden = !src.gaps.length;
+  const box = $('stagedFacts');
+  box.dataset.facts = String(src.facts.length);
+  box.dataset.gaps = String(src.gaps.length);
+  // what stops the work is said by the page itself, before anything is drawn
+  const stops = $('stagedStops');
+  stops.replaceChildren(...src.stops.map(x => el('p', {'data-stop': x.id, text: x.says})));
+  stops.hidden = !src.stops.length;
+  $('stagedDevice').textContent = d ? `${d.manufacturer} ${d.model}` : 'The device is not named yet.';
 }
 
 // ---- the panels ----------------------------------------------------------------
@@ -138,7 +179,7 @@ function showReview(view) {
   box.dataset.stage = r.stage;
   box.dataset.passed = String(r.passed);
   $('stagedReviewSays').textContent = r.passed
-    ? 'The checks pass. Look at the drawing, then approve the stage or say what is wrong.'
+    ? 'The checks pass. Look at what this stage shows, then approve the stage or say what is wrong.'
     : `The checks still fail after ${r.attempts} attempts. Say what to do next; the stage cannot be approved as it is.`;
   $('stagedReviewShows').replaceChildren(...r.shows.map(x => el('li', {text: x.says})));
   $('stagedReviewFailures').replaceChildren(...r.failures.map(f =>
@@ -170,43 +211,37 @@ function showChat(view) {
 function show(view) {
   $('stagedNotice').textContent = view.notice;
   $('stagedNotice').hidden = !view.notice;
-  $('stagedStartForm').hidden = !!view.device && !asking;
-  $('stagedShell').hidden = !view.device || asking;
-  if (!view.device) return;
   showStage(view);
+  showSources(view);
+  showFacts(view);
   showReview(view);
   showActions(view);
   showChat(view);
   $('stagedUnderlayStatus').textContent = underlayWords(view);
   const st = view.underlay?.status;
   $('stagedUnderlayStatus').dataset.figure = !st ? 'none' : !st.pxPerMm ? 'unscaled' : st.proof?.ok ? 'proved' : 'unproved';
+  $('stagedUnderlayStatus').dataset.use = view.underlay?.use ?? 'none';
+  showFigure(view);
   draw(view);
 }
 
 // ---- what the person does -------------------------------------------------------
-$('stagedStartForm').addEventListener('submit', async e => {
-  e.preventDefault();
-  const manufacturer = $('stagedManufacturer').value.trim(), name = $('stagedModel').value.trim();
-  const was = asking;
-  try {
-    asking = false;
-    selected = null;
-    await session.start({vendor: slug(manufacturer), name: slug(name), manufacturer, model: name});
-    // the new device replaced the work saved here; its figure goes with it
-    if (figure) URL.revokeObjectURL(figure.href);
-    figure = null;
-    $('stagedSource').value = '';
-    await store.saveFigure(null);
-  } catch (err) {
-    asking = was;
-    $('stagedStartWhy').textContent = `That cannot be started: ${err.message.replace(/^createStagedBuild: /, '')}`;
+// Starting another device replaces the work saved here, so it takes two
+// clicks: the first says what the second will do.
+$('stagedNew').addEventListener('click', async e => {
+  const b = e.currentTarget;
+  if (!b.dataset.armed) {
+    b.dataset.armed = 'true';
+    b.textContent = 'This replaces the work and the documents saved in this browser. Click again to start another device.';
+    return;
   }
-});
-
-$('stagedNew').addEventListener('click', () => {
-  asking = true;
-  $('stagedStartWhy').textContent = 'Starting replaces the work saved in this browser. Reload the page to keep it instead.';
-  show(session.view());
+  delete b.dataset.armed;
+  b.textContent = 'Start another device';
+  selected = null;
+  figure = null;
+  $('stagedSource').value = '';
+  await docs.clear();
+  await session.startOver();
 });
 
 $('stagedChatForm').addEventListener('submit', e => {
@@ -227,11 +262,8 @@ const answer = given => {
 $('stagedApprove').addEventListener('click', () => answer({approved: true}));
 $('stagedSendNotes').addEventListener('click', () => answer({notes: $('stagedNotes').value}));
 
-$('stagedSource').addEventListener('change', e => { if (e.target.files[0]) openFigure(e.target.files[0]); });
-$('stagedSourcePage').addEventListener('change', async e => {
-  const kept = figure && await store.loadFigure();
-  if (kept) openFigure(new File([kept.file], kept.name, {type: kept.type}), +e.target.value);
-});
+$('stagedSource').addEventListener('change', e => { if (e.target.files.length) addSources([...e.target.files]); });
+$('stagedProviderOk').addEventListener('click', () => session.tell('provider'));
 
 // The fade moves both layers; the flip jumps between its two ends, the figure
 // alone and the model alone, so a small offset shows as movement.
@@ -255,9 +287,15 @@ $('stagedSilk').addEventListener('change', () => draw(session.view()));
 async function open() {
   warmUp().catch(() => {});      // Python starts now, so the first check and drawing do not wait for it
   const stages = await loadStages();
-  session = await createSession({stages, lint: files => lintProposal(files), store});
+  await docs.restore();
+  // the library this site shows, asked once a device is named
+  let devices = null;
+  const known = async device => {
+    devices ??= (await (await fetch(new URL('devices.json', DIST_URL))).json()).devices;
+    return knownDevice(devices, device);
+  };
+  session = await createSession({stages, lint: files => lintProposal(files), store, host: {...docs.host, known}});
   const view = session.view();
-  if (view.underlay) await reopenFigure(view);
   session.on(show);
   show(view);
   $('stagedDrawing').dataset.fade = $('stagedFade').value;
