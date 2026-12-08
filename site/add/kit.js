@@ -57,3 +57,12 @@ export const promptTwo = kit.promptTwo;
 export const componentBoxes = kit.componentBoxes;
 export const partsLibrary = (options = {}) => kit.loadPartsLibrary({distUrl: DIST_URL, ...options});
 export const SHARED_NAMESPACES = kit.SHARED_NAMESPACES;
+
+// The staged build (Portrayal #1986, spec #1984): a proposal built one build
+// stage at a time, with a stage review after each. loadStages() -> the build's
+// stages.json from this site's proposal bundle. createStagedBuild({stages,
+// device, lint}) and replayRecord(record, {stages, lint}) are the kit's own;
+// site/add/staged-session.js is the one caller.
+export const loadStages = (options = {}) => kit.loadStages(withBundle(options));
+export const createStagedBuild = kit.createStagedBuild;
+export const replayRecord = kit.replayRecord;
