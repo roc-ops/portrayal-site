@@ -61,7 +61,8 @@ PAGES = ["index.html", "explorer.html", "annotate.html", "components.html",
          "compare.html", "drawings.html", "drawio.html", "exporter.html",
          "schema.html", "lint.html", "entities.html", "kit.html", "schematic.html", "marks-harness.html",
          "viewer3d-harness.html", "rack.html", "contribute.html",
-         "components/catalog.html", "facts.html", "add.html", "underlay-harness.html"]
+         "components/catalog.html", "facts.html", "add.html", "underlay-harness.html",
+         "add-staged.html"]
 
 # REQUESTS THAT ARE MEANT TO MISS. compare.html overlays a photograph on a
 # drawing and asks for one per view; this repository has never shipped any, and
@@ -4455,6 +4456,240 @@ def check_add_underlay(page, base):
             continue
         if method != "GET" or body or not url.startswith(base + "/"):
             bad.append(f"underlay: after a file was chosen the page made a request that could carry it: {method} {url[:120]}")
+    return bad
+
+
+
+# ADD A DEVICE, STAGED (Portrayal #1989, spec #1984): the new page, at a
+# temporary address until #1998 puts it at add.html. A proposal is built one
+# build stage at a time over the source underlay, by an agent the page hands
+# tools to, and every stage ends in a stage review. No model runs here: a
+# STAND-IN AGENT calls the page's tools (window.addStaged.session, which is
+# what a connection attaches to) and a STAND-IN PERSON types in the chat box
+# and answers the review. The lint and the drawing are the library's own, in
+# Pyodide, as on add.html.
+@extra("add-staged.html builds the panel stage with a stand-in agent: the chat both ways, the drawing after each call, the source underlay under it, fade and flip, the action list, the stage review, and the same stage and review after a reload")
+def check_add_staged(page, base):
+    bad = []
+    page.on("pageerror", lambda e: bad.append(f"staged: uncaught {e}"))
+    page.set_viewport_size({"width": 1400, "height": 900})
+    page.goto(f"{base}/add-staged.html", wait_until="load")
+    page.wait_for_selector("body[data-staged-ready]", timeout=READY_MS)
+    agent = lambda name, args=None: page.evaluate("([n, a]) => window.addStaged.session.call(n, a ?? {})", [name, args])
+    hears = lambda: page.evaluate("() => window.addStaged.session.next({timeoutMs: 2000})")
+    drawn = lambda n: page.wait_for_selector(f"#stagedDrawing[data-record='{n}']", timeout=READY_MS)
+    model = lambda: page.evaluate("""() => { const i = document.querySelector('#stagedDrawing image.staged-model');
+        return i && Object.fromEntries(['x', 'y', 'width', 'height'].map(k => [k, +i.getAttribute(k)])); }""")
+    chat = lambda: page.evaluate("() => [...document.querySelectorAll('#stagedChat .staged-say')].map(n => [n.dataset.from, n.textContent])")
+
+    # 1. A DEVICE IS STARTED, AND THE CHAT GOES BOTH WAYS. Before a device is
+    # started the agent has only the chat.
+    if [t["name"] for t in page.evaluate("() => window.addStaged.session.tools()")]:
+        bad.append("staged: the agent has stage tools before a device is started")
+    page.fill("#stagedManufacturer", "Acme")
+    page.fill("#stagedModel", "SW 48")
+    page.click("#stagedStart")
+    page.wait_for_selector("#stagedStage[data-stage='panel'][data-state='open']", timeout=READY_MS)
+    names = [t["name"] for t in page.evaluate("() => window.addStaged.session.tools()")]
+    if names != ["set_panel", "submit_stage_for_review"]:
+        bad.append(f"staged: the panel stage's tools are {names}")
+    page.fill("#stagedSay", "It is a 2 RU switch, 440 mm wide.")
+    page.click("#stagedSend")
+    got = hears()
+    if got != {"type": "message", "text": "It is a 2 RU switch, 440 mm wide."}:
+        bad.append(f"staged: what the person typed reached the agent as {got}")
+    agent("say", {"text": "I will set the panel from that."})
+    if chat() != [["person", "It is a 2 RU switch, 440 mm wide."], ["agent", "I will set the panel from that."]]:
+        bad.append(f"staged: the chat shows {chat()}")
+
+    # 2. THE DRAWING FOLLOWS EVERY CALL. The model is an image of the library's
+    # own drawing, placed in the face's millimetres: the face's top-left is
+    # (0, 0), and the kit's PROPOSAL band sits above it, at negative y.
+    panel = {"width": 430, "height": 80, "depth": 300, "ru": 2, "source": "Datasheet p. 2"}
+    got = agent("set_panel", panel)
+    if not got.get("ok"):
+        return bad + [f"staged: set_panel was refused: {got}"]
+    drawn(1)
+    first = model()
+    if not first or (first["x"], first["width"], first["y"] + first["height"]) != (0, 430, 80) or first["y"] > 0:
+        bad.append(f"staged: the panel is not drawn at its 430 x 80 mm from the face's top-left: {first}")
+    agent("set_panel", {**panel, "width": 440})
+    drawn(2)
+    if (model() or {}).get("width") != 440:
+        bad.append(f"staged: the drawing did not follow the second call: {model()}")
+
+    # 3. THE SOURCE UNDERLAY IS UNDER THE MODEL. The figure is a 440 x 80 mm
+    # face drawn at 2 px/mm with its top-left at pixel (60, 70). The agent
+    # scales it, proves the scale and says where the face's corner is; the
+    # figure then sits under the model in the same millimetres.
+    asked = []
+    page.on("request", lambda r: asked.append((r.method, r.url, r.post_data)))
+    page.set_input_files("#stagedSource", {"name": "face.png", "mimeType": "image/png", "buffer": underlay_png()})
+    try:
+        page.wait_for_selector("#stagedUnderlayStatus[data-figure='unscaled']", timeout=READY_MS)
+    except Exception:
+        return bad + [f"staged: the figure did not open: {page.text_content('#stagedUnderlayStatus')!r}"]
+    if page.query_selector("#stagedDrawing .source-underlay"):
+        bad.append("staged: a figure with no scale is drawn under the model")
+    got = agent("underlay_set_scale", {"fit": [{"a": {"x": 60, "y": 70}, "b": {"x": 940, "y": 70}, "mm": 440}],
+                                       "proof": {"a": {"x": 60, "y": 70}, "b": {"x": 60, "y": 230}, "mm": 80}})
+    if not (got.get("ok") and got["result"].get("pxPerMm") == 2 and got["result"]["proof"]["ok"]):
+        bad.append(f"staged: the scale was not fitted and proved: {got}")
+    agent("underlay_set_origin", {"x": 60, "y": 70})
+    try:
+        page.wait_for_selector("#stagedDrawing .source-underlay image", state="attached", timeout=READY_MS)
+    except Exception:
+        return bad + ["staged: the scaled figure is not drawn under the model"]
+    layers = page.evaluate("""() => { const svg = document.querySelector('#stagedDrawing svg');
+        const i = svg.querySelector('.source-underlay image');
+        return {order: [...svg.children].map(n => n.getAttribute('class')),
+                figure: Object.fromEntries(['x', 'y', 'width', 'height'].map(k => [k, +i.getAttribute(k)])),
+                grid: svg.querySelectorAll('.underlay-grid line').length}; }""")
+    if layers["order"][:2] != ["source-underlay", "staged-model"]:
+        bad.append(f"staged: the figure is not under the model: {layers['order']}")
+    if layers["figure"] != {"x": -30, "y": -35, "width": 500, "height": 150}:
+        bad.append(f"staged: the figure is not placed in the face's millimetres: {layers['figure']}")
+    if not layers["grid"]:
+        bad.append("staged: the underlay has no grid")
+    # The figure went nowhere: after it was chosen the page asked only for
+    # static files, by GET, from this site or the Pyodide CDN.
+    for method, url, body in asked:
+        if url.startswith(("blob:", "data:")):
+            continue
+        if method != "GET" or body or not url.startswith((base + "/", "https://cdn.jsdelivr.net/pyodide/")):
+            bad.append(f"staged: after the figure was chosen the page made a request that could carry it: {method} {url[:120]}")
+
+    # 4. A FADE AND A QUICK FLIP between the figure and the model, and the
+    # drawing can leave silkscreen out.
+    opacity = lambda: page.evaluate("""() => { const svg = document.querySelector('#stagedDrawing svg');
+        return [+svg.querySelector('.source-underlay').getAttribute('opacity'), +svg.querySelector('.staged-model').getAttribute('opacity')]; }""")
+    page.fill("#stagedFade", "25")
+    if opacity() != [1, 0.5]:
+        bad.append(f"staged: at a quarter fade the figure and the model are at {opacity()}, not [1, 0.5]")
+    page.click("#stagedFlip")
+    ends = [opacity()]
+    page.keyboard.press("f")
+    ends.append(opacity())
+    page.click("#stagedFlip")
+    ends.append(opacity())
+    if ends != [[0, 1], [1, 0], [0, 1]]:
+        bad.append(f"staged: the flip does not jump between the model alone and the figure alone: {ends}")
+    page.fill("#stagedFade", "50")
+    before = page.get_attribute("#stagedDrawing image.staged-model", "href")
+    page.uncheck("#stagedSilk")
+    page.wait_for_selector("#stagedDrawing[data-silkscreen='off']", timeout=READY_MS)
+    if page.get_attribute("#stagedDrawing image.staged-model", "href") == before:
+        bad.append("staged: with silkscreen off the model was not drawn again")
+    left = page.evaluate("""async () => { const {withoutSilkscreen} = await import('/site/add/staged-drawing.js');
+        const out = withoutSilkscreen('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 5"><rect id="plate" width="10" height="5"/>'
+          + '<g id="--silkscreen" data-class="silkscreen"><text>CONSOLE</text></g></svg>');
+        return [out.includes('CONSOLE'), out.includes('plate')]; }""")
+    if left != [False, True]:
+        bad.append(f"staged: leaving silkscreen out keeps [legend, plate] = {left}, not [False, True]")
+    page.check("#stagedSilk")
+    page.wait_for_selector("#stagedDrawing[data-silkscreen='on']", timeout=READY_MS)
+
+    # 5. THE ACTION LIST shows each call of the open stage, and a click
+    # outlines what the call changed. A refused call is listed and outlines
+    # nothing.
+    agent("set_panel", {**panel, "width": -1})
+    drawn(3)
+    rows = page.evaluate("() => [...document.querySelectorAll('#stagedActions button')].map(b => [b.dataset.kind, b.dataset.ok, b.textContent])")
+    want = [["call", "true", "set_panel: 430 x 80 x 300 mm, 2 RU, rack"], ["call", "true", "set_panel: 440 x 80 x 300 mm, 2 RU, rack"],
+            ["call", "false", "set_panel was refused"]]
+    if rows != want:
+        bad.append(f"staged: the action list reads {rows}")
+    outline = lambda: page.evaluate("""() => { const r = document.querySelector('#stagedDrawing .staged-highlight rect');
+        return r && [+r.getAttribute('x'), +r.getAttribute('y'), +r.getAttribute('width'), +r.getAttribute('height')]; }""")
+    if outline():
+        bad.append("staged: something is outlined before an action is clicked")
+    page.click("#stagedActions button[data-index='0']")
+    if outline() != [0, 0, 430, 80]:
+        bad.append(f"staged: clicking the first call outlines {outline()}, not the 430 x 80 panel it set")
+    if "Datasheet p. 2" not in page.text_content("#stagedActionDetail"):
+        bad.append(f"staged: the clicked action does not say its source: {page.text_content('#stagedActionDetail')!r}")
+    page.click("#stagedActions button[data-index='2']")
+    if outline() or "must be more than 0" not in page.text_content("#stagedActionDetail"):
+        bad.append(f"staged: a refused call outlines {outline()} and says {page.text_content('#stagedActionDetail')!r}")
+
+    # 6. THE PAGE DECIDES WHEN A REVIEW OPENS. A rack device with no rack
+    # units fails the stage's check (lint L125), so asking opens nothing.
+    review = lambda: page.is_visible("#stagedReview")
+    agent("set_panel", {k: v for k, v in panel.items() if k != "ru"})
+    got = agent("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "not open" or not got["result"].get("failures") or review():
+        bad.append(f"staged: a stage whose check fails was put up for review: {got} shown={review()}")
+    agent("set_panel", {**panel, "width": 442})
+    got = agent("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "open":
+        return bad + [f"staged: a stage whose checks pass did not open its review: {got}"]
+    page.wait_for_selector("#stagedReview:not([hidden])", timeout=READY_MS)
+    if page.get_attribute("#stagedStage", "data-state") != "review" or page.is_disabled("#stagedApprove"):
+        bad.append("staged: the open review does not offer approve")
+    if "source underlay" not in page.text_content("#stagedReviewShows"):
+        bad.append(f"staged: the review does not say what it shows: {page.text_content('#stagedReviewShows')!r}")
+    if "waiting for its stage review" not in agent("set_panel", panel).get("refused", ""):
+        bad.append("staged: the agent changed the panel while its review was waiting")
+    # THE VERDICT REACHES THE AGENT: notes first, and the stage is open again.
+    page.fill("#stagedNotes", "About 2 mm too wide.")
+    page.click("#stagedSendNotes")
+    got = hears()
+    if got != {"type": "verdict", "stage": "panel", "approved": False, "notes": "About 2 mm too wide."}:
+        bad.append(f"staged: the notes reached the agent as {got}")
+    if review() or page.get_attribute("#stagedStage", "data-state") != "open":
+        bad.append("staged: after notes the review is still up, or the stage is not open again")
+    agent("set_panel", panel | {"width": 440})
+    agent("submit_stage_for_review")
+    page.wait_for_selector("#stagedReview:not([hidden])", timeout=READY_MS)
+    page.fill("#stagedSay", "Looks right now.")
+    page.click("#stagedSend")                               # typed, and not yet given to the agent
+    n = page.evaluate("() => window.addStaged.session.record().actions.length")
+    drawn(n)
+
+    # 7. A RELOAD RETURNS TO THE SAME STAGE AND THE SAME PENDING REVIEW, with
+    # the chat, the drawing and the figure under it, and nothing asked again.
+    said = chat()
+    page.evaluate("() => window.addStaged.session.saved()")
+    page.reload(wait_until="load")
+    page.wait_for_selector("body[data-staged-ready]", timeout=READY_MS)
+    try:
+        drawn(n)
+        page.wait_for_selector("#stagedDrawing .source-underlay image", state="attached", timeout=READY_MS)
+    except Exception:
+        return bad + [f"staged: after a reload the drawing and its underlay did not come back: {page.text_content('#stagedUnderlayStatus')!r}"]
+    if not review() or page.get_attribute("#stagedReview", "data-stage") != "panel" or page.get_attribute("#stagedStage", "data-state") != "review":
+        bad.append("staged: after a reload the pending stage review is not up")
+    if chat() != said:
+        bad.append(f"staged: after a reload the chat reads {chat()}")
+    if (model() or {}).get("width") != 440 or page.get_attribute("#stagedUnderlayStatus", "data-figure") != "proved":
+        bad.append(f"staged: after a reload the model is {model()} and the figure is {page.get_attribute('#stagedUnderlayStatus', 'data-figure')}")
+    got = hears()
+    if got != {"type": "message", "text": "Looks right now."}:
+        bad.append(f"staged: what the agent had not been given before the reload reached it as {got}")
+    page.click("#stagedApprove")
+    got = hears()
+    if got != {"type": "verdict", "stage": "panel", "approved": True, "next": None}:
+        bad.append(f"staged: the approval reached the agent as {got}")
+    if review() or page.get_attribute("#stagedStage", "data-state") != "done":
+        bad.append("staged: after the approval the review is still up, or the page does not say every stage is approved")
+    if "approved and protected" not in agent("set_panel", panel).get("refused", ""):
+        bad.append("staged: an approved stage was changed")
+
+    # 8. ANOTHER DEVICE can be started, and only then is the saved work
+    # replaced: asking for the form changes nothing by itself.
+    page.click("#stagedNew")
+    if not page.is_visible("#stagedStartForm") or "replaces" not in page.text_content("#stagedStartWhy"):
+        bad.append("staged: 'Start another device' does not show the form with what it replaces")
+    if page.evaluate("() => window.addStaged.session.view().device?.name") != "sw-48":
+        bad.append("staged: asking for the start form already dropped the saved device")
+    page.fill("#stagedManufacturer", "Acme")
+    page.fill("#stagedModel", "SW-24")
+    page.click("#stagedStart")
+    page.wait_for_selector("#stagedStage[data-stage='panel'][data-state='open']", timeout=READY_MS)
+    left = page.evaluate("""() => { const v = window.addStaged.session.view();
+        return [v.device.name, v.actions.length, v.chat.length, v.underlay, document.querySelector('#stagedDrawing svg')]; }""")
+    if left != ["sw-24", 0, 0, None, None]:
+        bad.append(f"staged: a new device starts with the last one's work: {left}")
     return bad
 
 
