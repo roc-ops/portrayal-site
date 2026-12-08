@@ -11,12 +11,14 @@ import {fileState, offeredFrom} from '../../site/add/components.js';
 
 const fixture = path => readFileSync(new URL(`./fixtures/${path}`, import.meta.url), 'utf8');
 
-test('one pair per new vendor part from the parts answer, none for library or shared parts', async () => {
+test('one pair per new vendor part and per shared candidate from the parts answer, none for library parts', async () => {
   const library = await partsLibrary();
   const answer = await partsCheck(fixture('parts/every-group.txt'), {distUrl: DIST_URL});
   const pairs = componentBoxes({answer, files: [], library});
   assert.deepEqual(pairs.map(p => [p.ref, p.contract.path, p.skin.path]), [
     ['acme-networks/ax-psu-150w@1', 'acme-networks/ax-psu-150w/v1/contract.yaml', 'acme-networks/ax-psu-150w/v1/skins/default.svg'],
+    ['acme-networks/fan-77mm-acme@1', 'acme-networks/fan-77mm-acme/v1/contract.yaml', 'acme-networks/fan-77mm-acme/v1/skins/default.svg'],
+    ['acme-networks/osfp-xd@1', 'acme-networks/osfp-xd/v1/contract.yaml', 'acme-networks/osfp-xd/v1/skins/default.svg'],
   ]);
   const clear = componentBoxes({answer: await partsCheck(fixture('parts/all-in-library.txt'), {distUrl: DIST_URL}), files: [], library});
   assert.deepEqual(clear, []);

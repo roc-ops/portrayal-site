@@ -181,7 +181,8 @@ export async function expandLayout(files, options = {}) {
 // THE PARTS CHECK (#1951) is plain JavaScript over the published components
 // index, no Python; it lives in its own module. The parts list format and the
 // parts answer shape are documented there.
-export { partsCheck, checkParts, parsePartsList, loadPartsLibrary, indexLibrary, GROUPS, SHARED_NAMESPACES } from './proposal-parts.js';
+export { partsCheck, checkParts, parsePartsList, loadPartsLibrary, indexLibrary, GROUPS, SHARED_NAMESPACES,
+  MARK_SHARED_CANDIDATE, MARK_NEW_STANDARD } from './proposal-parts.js';
 
 // renderProposal (#1949) lives in its own module; see proposal-render.js.
 export { renderProposal, proposalDist } from './proposal-render.js';
@@ -193,3 +194,7 @@ export { promptTwo, loadPrompts } from './proposal-prompts.js';
 // The box pairs a proposal's new vendor components need (#1953); see
 // proposal-components.js.
 export { componentBoxes } from './proposal-components.js';
+
+// THE STAGED BUILD (#1986, spec #1984): a proposal built one build stage at a
+// time, with a stage review after each; see proposal-stages.js.
+export { createStagedBuild, replayRecord, loadStages } from './proposal-stages.js';

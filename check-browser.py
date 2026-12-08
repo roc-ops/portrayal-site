@@ -3599,8 +3599,9 @@ def check_add_page(page, base):
 
 # THE PARTS PANEL ON /add (Portrayal #1951): paste a parts list and see the
 # kit's parts answer laid out - the count per group, each line's group and
-# what to do (write a ref, choose from the photo, pick from a list), the STOP
-# when the answer is blocked, and the flags that do not stop it. The fixture
+# what to do (write a ref, choose from the photo, pick from a list) and the
+# flags. Since the kit's parts answer format 2 (Portrayal #1985) nothing stops:
+# a part the library lacks is a shared candidate, flagged. The fixture
 # has a line of every kind; its answer is the kit's partsCheck over the
 # vendored index (tests/add/parts.test.mjs holds the same answer under Node).
 @extra("add.html's parts panel shows the parts answer: counts per group, each line, pick lists and the stop")
@@ -3628,12 +3629,12 @@ def check_add_parts(page, base):
             flags: [...document.querySelectorAll('#partsFlags li')].map(n => n.textContent) })""")
 
     got = paste("every-group.txt")
-    want = {"in-library": 2, "new-vendor-component": 1, "new-shared-component": 2, "unsure": 1}
+    want = {"in-library": 2, "new-vendor-component": 1, "shared-candidate": 2, "unsure": 1}
     if got["counts"] != want:
         bad.append(f"parts: counts {got['counts']}, want {want}")
     lines = got["lines"]
-    expect = {"3": "in-library", "4": "in-library", "5": "new-vendor-component", "6": "new-shared-component",
-              "7": "unsure", "8": "new-shared-component"}
+    expect = {"3": "in-library", "4": "in-library", "5": "new-vendor-component", "6": "shared-candidate",
+              "7": "unsure", "8": "shared-candidate"}
     for n, g in expect.items():
         if lines.get(n, {}).get("group") != g:
             bad.append(f"parts: line {n} is {lines.get(n, {}).get('group')!r}, want {g}")
@@ -3643,10 +3644,12 @@ def check_add_parts(page, base):
         bad.append(f"parts: the port with no form says {lines.get('4', {}).get('advice')!r}")
     if len(lines.get("7", {}).get("picks", [])) < 2:
         bad.append(f"parts: the unsure line has no pick list: {lines.get('7')}")
-    if not (lines.get("6", {}).get("blocking") and lines.get("8", {}).get("blocking")):
-        bad.append("parts: the new shared part and the new standard are not marked blocking")
-    if not got["stop"].startswith("Stop:") or "osfp-xd" not in got["stop"]:
-        bad.append(f"parts: the blocked answer's stop reads {got['stop']!r}")
+    if "shared candidate for common/fan-77mm-acme" not in lines.get("6", {}).get("advice", ""):
+        bad.append(f"parts: the shared candidate line says {lines.get('6', {}).get('advice')!r}")
+    if got["stop"]:
+        bad.append(f"parts: shared candidates stop the device: {got['stop']!r}")
+    if not any("shared candidate for osfp-xd" in f and "new standard" in f for f in got["flags"]):
+        bad.append(f"parts: the new standard's shared candidate is not flagged: {got['flags']}")
     if not any("acme-networks" in f for f in got["flags"]):
         bad.append(f"parts: the unknown vendor is not flagged: {got['flags']}")
 
@@ -3918,8 +3921,9 @@ def check_add_prompts(page, base):
             refs: [...document.querySelectorAll('#partsLines .parts-pick')].map(n => n.textContent) })""")
 
     got = parts("every-group.txt")
-    if not got["stop"] or not got["note"].startswith("STOP:") or "STOP" not in got["button"]:
-        bad.append(f"prompts: a blocked answer does not put prompt 2 in its STOP state: {got['note'][:60]!r} {got['button']!r}")
+    # format 2 of the parts answer (Portrayal #1985): shared candidates stop nothing
+    if got["stop"] or got["note"] or "STOP" in got["button"]:
+        bad.append(f"prompts: shared candidates put prompt 2 in a STOP state: {got['note'][:60]!r} {got['button']!r}")
     clip = copied("#prompt2Copy", "prompt2Note")
     if clip != got["text"] or not clip.startswith("Now write the files"):
         bad.append(f"prompts: 'Copy prompt 2' did not copy prompt 2: {(clip or '')[:80]!r}")
@@ -4071,23 +4075,15 @@ def check_add_send(page, base):
     page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
     page.wait_for_selector("#addSend[data-clean]", state="attached", timeout=READY_MS)
 
-    # A blocked parts answer turns both off and names what stops the device;
-    # a clear one turns them back on.
-    page.fill("#partsBox", (fixtures / "parts" / "every-group.txt").read_text())
-    try:
-        page.wait_for_function("document.getElementById('addSendWhy').textContent.startsWith('STOP')", timeout=10000)
-        why = page.text_content("#addSendWhy")
-        if not why.startswith("STOP") or "osfp-xd" not in why:
-            bad.append(f"send: a blocked parts answer does not say what stops the device: {why!r}")
-        if not page.evaluate("document.getElementById('addDownload').disabled"):
-            bad.append("send: download is on with a blocked parts answer")
-    except Exception:
-        bad.append("send: a blocked parts answer leaves download and request on")
-    page.fill("#partsBox", (fixtures / "parts" / "all-in-library.txt").read_text())
-    try:
-        page.wait_for_selector("#addSend[data-clean]", state="attached", timeout=10000)
-    except Exception:
-        bad.append(f"send: a clear parts answer does not turn them back on: {page.text_content('#addSendWhy')!r}")
+    # No parts answer turns them off since format 2 (Portrayal #1985): a list
+    # with shared candidates leaves both on, as a clear one does.
+    for name in ("every-group.txt", "all-in-library.txt"):
+        page.fill("#partsBox", (fixtures / "parts" / name).read_text())
+        page.wait_for_selector("#partsResults[data-checked]", state="attached", timeout=READY_MS)
+        try:
+            page.wait_for_selector("#addSend[data-clean]", state="attached", timeout=10000)
+        except Exception:
+            bad.append(f"send: the parts list {name} turns download and request off: {page.text_content('#addSendWhy')!r}")
 
     name, files = download()
     want = {"devices/juniper/ex3300-24t/device.yaml": (fixtures / "all-in-library" / "device.yaml").read_text() + "# an edit\n"}
@@ -4136,10 +4132,13 @@ def check_add_components(page, base):
     except Exception:
         return bad + ["components: no contract/skin pair offered for the parts list's new vendor part"]
     got = boxes()
-    want = [["component", "acme-networks/ax-psu-150w/v1/contract.yaml", "acme-networks/ax-psu-150w@1"],
-            ["skin", "acme-networks/ax-psu-150w/v1/skins/default.svg", "acme-networks/ax-psu-150w@1"]]
+    # the new vendor part, and since the parts answer's format 2 (Portrayal
+    # #1985) the two shared candidates, each under the vendor's namespace
+    want = [[box, f"acme-networks/{part}/v1/{tail}", f"acme-networks/{part}@1"]
+            for part in ("ax-psu-150w", "fan-77mm-acme", "osfp-xd")
+            for box, tail in (("component", "contract.yaml"), ("skin", "skins/default.svg"))]
     if [[b["box"], b["path"], b["offered"]] for b in got] != want or any(b["text"] for b in got):
-        bad.append(f"components: offered {[[b['box'], b['path'], b['offered']] for b in got]}, not one empty pair {want}")
+        bad.append(f"components: offered {[[b['box'], b['path'], b['offered']] for b in got]}, not the empty pairs {want}")
     if not all("new in the parts list" in b["why"] for b in got):
         bad.append(f"components: an offered box does not say why: {[b['why'] for b in got]}")
 
