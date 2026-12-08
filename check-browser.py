@@ -4460,6 +4460,229 @@ def check_add_underlay(page, base):
 
 
 
+# CONNECT BY SUBSCRIPTION (Portrayal #1991, spec #1984): the visitor's desktop
+# Claude reaches add-staged.html through the local relay. No relay runs here
+# and no socket leaves the browser: THE STAND-IN FOR THE RELAY answers the
+# page's WebSocket inside Playwright (route_web_socket), in the relay's own
+# messages. Until the test says a relay is up, a socket the page opens is left
+# unanswered, as a port held by some other program is: the page has to give up
+# on it and try again. (A refused connection is in tests/add/relay-link.test.mjs;
+# closing a routed socket from inside its handler deadlocks Playwright's sync
+# API.) Once it is up, the stand-in takes the page's hello and its tools and
+# invokes them as the agent behind a relay does.
+RELAY_WS = "ws://127.0.0.1:9333"
+
+
+@extra("add-staged.html by subscription: one copied command, a waiting state that finds a relay started after the page, every answer in the page's chat, the drawing after a relayed call, and the same connection and stage after a reload")
+def check_add_staged_relay(page, base):
+    bad = []
+    relay = {"up": False, "dials": [], "ws": None, "hello": None, "tools": None, "changed": [], "results": {}, "calls": 0}
+
+    def hear(ws, raw):
+        m = json.loads(raw)
+        if m["type"] == "hello":
+            relay["hello"] = m
+            ws.send(json.dumps({"type": "hello/accepted"}))
+        elif m["type"] == "tools/list":
+            relay["tools"] = [t["name"] for t in m["tools"]]
+        elif m["type"] == "tools/changed":
+            relay["tools"] = [t["name"] for t in m["tools"]]
+            relay["changed"].append(relay["tools"])
+        elif m["type"] == "result":
+            relay["results"][m["callId"]] = m["result"]
+
+    def dialled(ws):
+        relay["dials"].append(ws.url)
+        if not relay["up"]:
+            return
+        relay["ws"] = ws
+        ws.on_message(lambda raw: hear(ws, raw))
+        ws.send(json.dumps({"type": "server-hello", "service": "webmcp-local-relay", "version": 1,
+                            "host": "127.0.0.1", "instanceId": "stand-in", "port": 9333}))
+    page.route_web_socket(re.compile(r"^wss?://"), dialled)
+
+    def until(fn, seconds=15):
+        t0 = time.time()
+        while not fn() and time.time() - t0 < seconds:
+            page.wait_for_timeout(50)
+        return fn()
+
+    def invoke(name, args=None):
+        relay["calls"] += 1
+        call = f"c{relay['calls']}"
+        relay["ws"].send(json.dumps({"type": "invoke", "callId": call, "toolName": name, "args": args or {}}))
+        if not until(lambda: call in relay["results"], 30):
+            return {"failed": f"{name} was not answered in 30 s"}
+        got = relay["results"][call]
+        return {"isError": got["isError"], "answer": json.loads(got["content"][0]["text"])}
+
+    page.on("pageerror", lambda e: bad.append(f"relay: uncaught {e}"))
+    page.on("websocket", lambda ws: bad.append(f"relay: the check let a real socket open to {ws.url}"))
+    page.set_viewport_size({"width": 1400, "height": 900})
+    page.goto(f"{base}/add-staged.html", wait_until="load")
+    page.wait_for_selector("body[data-staged-ready]", timeout=READY_MS)
+    page.evaluate("() => { try { localStorage.removeItem('portrayal.add.relay'); } catch {} }")
+    state = lambda want, ms=READY_MS: page.wait_for_selector(f"#stagedRelay[data-state='{want}']", timeout=ms)
+    says = lambda: page.text_content("#stagedRelaySays") or ""
+    chat = lambda: page.evaluate("() => [...document.querySelectorAll('#stagedChat .staged-say')].map(n => [n.dataset.from, n.textContent])")
+    TOOLS = ["wait_for_person", "say", "read_stage", "set_panel", "submit_stage_for_review"]
+
+    # 1. OFF UNTIL ASKED, and offered before a device is started. No socket is
+    # asked for, and nothing of the relay's is loaded.
+    try:
+        state("off")
+    except Exception:
+        return bad + ["relay: the page does not offer the subscription connection (no #stagedRelay[data-state=off])"]
+    if not page.is_visible("#stagedRelayOn") or page.is_checked("#stagedRelayOn"):
+        bad.append("relay: the switch is not shown, or is on before the visitor asked")
+    loaded = page.evaluate("() => performance.getEntriesByType('resource').map(r => r.name).filter(n => n.includes('/vendor/mcp-b/'))")
+    if relay["dials"] or loaded:
+        bad.append(f"relay: before it was switched on the page dialled {relay['dials']} and loaded {loaded}")
+    kept = page.evaluate("() => [Object.keys(sessionStorage), Object.keys(localStorage)]")
+    if kept != [[], []]:
+        bad.append(f"relay: with the switch off the page already stored {kept}")
+    # The page's own policy lets it connect to the relay's address: a routed
+    # socket would not show a policy that forbids the real one.
+    policy = page.get_attribute("meta[http-equiv='Content-Security-Policy']", "content") or ""
+    connect = next((d.split() for d in policy.split(";") if d.strip().startswith("connect-src")), [])
+    if RELAY_WS not in connect or any(x.startswith(("ws:", "wss:")) and x != RELAY_WS for x in connect):
+        bad.append(f"relay: the page's policy lets it connect to {connect[1:]}, which must name {RELAY_WS} and no other socket")
+
+    # 2. ONE COMMAND, AND A WAITING STATE. With no relay running the page says
+    # it is waiting and tries again by itself, with nothing pressed.
+    page.check("#stagedRelayOn")
+    state("looking")
+    if "Waiting for your AI" not in says():
+        bad.append(f"relay: with no relay running the page says {says()!r}")
+    command = page.text_content("#stagedRelayCommand") or ""
+    if not command.startswith("claude -p '") or f"\"--widget-origin\",\"{base}\"" not in command or f"{base}/add-staged.html" not in command:
+        bad.append(f"relay: the command does not start Claude on this page's address: {command[:80]!r} ... {command[-220:]!r}")
+    if "\n" in command or command.count("'") != 4:
+        bad.append("relay: the command is not one line of two single-quoted strings")
+    if not until(lambda: len(relay["dials"]) >= 2, 20):
+        return bad + [f"relay: with no relay running the page did not try again by itself within 20 s ({len(relay['dials'])} tries)"]
+    if set(relay["dials"]) != {RELAY_WS} and set(relay["dials"]) != {RELAY_WS + "/"}:
+        bad.append(f"relay: the page dialled {sorted(set(relay['dials']))}, not the relay's address alone")
+    if page.get_attribute("#stagedRelay", "data-state") != "looking":
+        bad.append("relay: the waiting state did not hold while no relay ran")
+
+    # 3. THE RELAY STARTS AFTER THE PAGE, and is found with nothing pressed.
+    relay["up"] = True
+    try:
+        state("relay", 20000)
+    except Exception:
+        return bad + [f"relay: a relay started after the page was not found within 20 s (the page says {says()!r})"]
+    if "Waiting for your AI to start" not in says():
+        bad.append(f"relay: with a relay and no AI yet the page says {says()!r}")
+    # The relay is given every tool at once; the page refuses what is not open.
+    if not until(lambda: relay["tools"] is not None) or relay["tools"][:5] != TOOLS or "underlay_measure" not in relay["tools"]:
+        bad.append(f"relay: the relay is given {relay['tools']}")
+    given = relay["tools"]
+    got = invoke("set_panel", {"width": 440, "height": 88, "depth": 300, "ru": 2, "source": "Datasheet p. 2"})
+    if got.get("isError") is not True or "No device is started" not in got.get("answer", {}).get("refused", ""):
+        bad.append(f"relay: set_panel before a device is started answered {got}")
+    hello = relay["hello"] or {}
+    if (hello.get("origin"), hello.get("url")) != (base, f"{base}/add-staged.html") or not hello.get("tabId"):
+        bad.append(f"relay: the page told the relay it is {hello}")
+
+    # 4. THE PERSON TYPES ON THE PAGE AND READS THE ANSWER THERE. The agent's
+    # first call shows it as connected.
+    page.fill("#stagedManufacturer", "Acme")
+    page.fill("#stagedModel", "SW 48")
+    page.click("#stagedStart")
+    page.wait_for_selector("#stagedStage[data-stage='panel'][data-state='open']", timeout=READY_MS)
+    page.fill("#stagedSay", "It is 440 mm wide and 2 RU.")
+    page.click("#stagedSend")
+    got = invoke("wait_for_person")
+    if got != {"isError": False, "answer": {"type": "message", "text": "It is 440 mm wide and 2 RU."}}:
+        bad.append(f"relay: what the person typed reached the AI as {got}")
+    state("connected")
+    invoke("say", {"text": "I will set the panel from that."})
+    if chat() != [["person", "It is 440 mm wide and 2 RU."], ["agent", "I will set the panel from that."]]:
+        bad.append(f"relay: the chat shows {chat()}")
+    stage = invoke("read_stage").get("answer", {})
+    if (stage.get("stage") or {}).get("id") != "panel" or len(stage["stage"].get("instructions", "")) < 100 or stage.get("tools") != TOOLS[3:]:
+        bad.append(f"relay: read_stage did not give the panel stage's instructions and tools: {str(stage)[:200]}")
+
+    # 5. THE DRAWING FOLLOWS A RELAYED CALL, and a refusal reaches the AI as an
+    # error it can read.
+    got = invoke("set_panel", {"width": 440, "height": 88, "depth": 300, "ru": 2, "source": "Datasheet p. 2"})
+    if got.get("isError") is not False:
+        return bad + [f"relay: set_panel through the relay answered {got}"]
+    page.wait_for_selector("#stagedDrawing[data-record='1']", timeout=READY_MS)
+    width = page.evaluate("() => +document.querySelector('#stagedDrawing image.staged-model')?.getAttribute('width')")
+    if width != 440:
+        bad.append(f"relay: the panel the AI set is drawn {width} mm wide, not 440")
+    got = invoke("add_cutout", {"x": 1})
+    if got.get("isError") is not True or "refused" not in got.get("answer", {}):
+        bad.append(f"relay: a call to a tool that is not open answered {got}")
+
+    # 6. A RELOAD: the switch is remembered, the new page finds the relay again
+    # by itself, and the AI finds the same stage, the same chat, and what the
+    # person typed while it was away.
+    page.fill("#stagedSay", "Make it 2 mm wider.")
+    page.click("#stagedSend")
+    said = chat()
+    page.evaluate("() => window.addStaged.session.saved()")
+    relay["tools"] = None
+    page.reload(wait_until="load")
+    page.wait_for_selector("body[data-staged-ready]", timeout=READY_MS)
+    try:
+        state("relay", 15000)
+    except Exception:
+        return bad + [f"relay: after a reload the page did not find the relay again within 15 s (it says {says()!r})"]
+    if not page.is_checked("#stagedRelayOn"):
+        bad.append("relay: after a reload the switch is off")
+    if not until(lambda: relay["tools"] is not None) or relay["tools"] != given:
+        bad.append(f"relay: after a reload the relay is given {relay['tools']}")
+    if relay["changed"]:
+        bad.append(f"relay: the page changed the relay's tool list under the AI: {relay['changed']}")
+    if (relay["hello"] or {}).get("tabId") != hello.get("tabId"):
+        bad.append("relay: after a reload the page tells the relay it is a different tab")
+    if chat() != said:
+        bad.append(f"relay: after a reload the chat reads {chat()}")
+    got = invoke("wait_for_person")
+    if got.get("answer") != {"type": "message", "text": "Make it 2 mm wider."}:
+        bad.append(f"relay: what was typed before the reload reached the AI as {got}")
+    state("connected")
+
+    # 7. OFF MEANS OFF: nothing more is dialled and the choice is remembered.
+    page.uncheck("#stagedRelayOn")
+    state("off")
+    if page.is_visible("#stagedRelayCommand"):
+        bad.append("relay: the command still shows while the switch is off")
+    if page.evaluate("() => { try { return localStorage.getItem('portrayal.add.relay'); } catch { return null; } }") != "off":
+        bad.append("relay: switching off was not remembered")
+    dials = len(relay["dials"])
+    page.wait_for_timeout(9000)
+    if len(relay["dials"]) != dials:
+        bad.append("relay: the page dialled the relay again after it was switched off")
+
+    # 8. ONE AI AT A TIME. Both connections read the same chat, so while the
+    # API key connection (#1990) is connected the relay is off and says why.
+    # The key panel shows its state as #stagedApi[data-connected]; no key and
+    # no provider is needed to stand in for it.
+    page.check("#stagedRelayOn")
+    state("looking")
+    page.evaluate("() => { document.getElementById('stagedApi').dataset.connected = 'true'; }")
+    try:
+        state("off", 5000)
+    except Exception:
+        return bad + ["relay: the relay stayed on when the API key connection connected"]
+    if page.is_checked("#stagedRelayOn") or "API key" not in says():
+        bad.append(f"relay: with the API key connected the switch is {'on' if page.is_checked('#stagedRelayOn') else 'off'} and the page says {says()!r}")
+    page.click("#stagedRelayOn")
+    page.wait_for_timeout(300)
+    if page.is_checked("#stagedRelayOn") or page.get_attribute("#stagedRelay", "data-state") != "off":
+        bad.append("relay: the relay could be switched on while the API key connection was connected")
+    page.evaluate("() => { document.getElementById('stagedApi').dataset.connected = 'false'; }")
+    page.check("#stagedRelayOn")
+    state("looking")
+    page.uncheck("#stagedRelayOn")
+    return bad
+
+
+
 # ADD A DEVICE, STAGED (Portrayal #1989, spec #1984): the new page, at a
 # temporary address until #1998 puts it at add.html. A proposal is built one
 # build stage at a time over the source underlay, by an agent the page hands
