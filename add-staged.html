@@ -75,41 +75,56 @@
         <p class="eyebrow">Add a device</p>
         <h1 style="font-size:clamp(1.6rem,3.4vw,2.2rem);font-weight:800;letter-spacing:-0.04em">Build a device in stages.</h1>
         <p class="sub">
-          Your AI builds the device one stage at a time, drawn over a figure
-          from your own documents, and stops at the end of every stage for your
-          review. Your work is saved in this browser after every step.
+          Your AI reads your documents, then builds the device one stage at a
+          time, drawn over a figure from them, and stops at the end of every
+          stage for your review. Your work is saved in this browser after every
+          step.
         </p>
       </div>
 
       <p class="staged-notice" id="stagedNotice" role="status" hidden></p>
 
-      <form class="show staged-start" id="stagedStartForm" hidden>
-        <h2>Which device?</h2>
-        <label>Manufacturer <input id="stagedManufacturer" autocomplete="off" required></label>
-        <label>Model <input id="stagedModel" autocomplete="off" required></label>
-        <button type="submit" class="staged-button" id="stagedStart">Start</button>
-        <p class="staged-hint" id="stagedStartWhy" role="status"></p>
-      </form>
-
-      <div class="show staged-shell" id="stagedShell" hidden>
+      <div class="show staged-shell" id="stagedShell">
         <div class="staged-left">
           <div class="staged-head" id="stagedStage" aria-live="polite">
             <h2 id="stagedStageTitle"></h2>
             <p id="stagedStageSays"></p>
+            <p class="staged-device" id="stagedDevice"></p>
             <button type="button" class="staged-link" id="stagedNew">Start another device</button>
           </div>
 
+          <div class="staged-notice" id="stagedStops" role="alert" hidden></div>
+
+          <section class="staged-sources" aria-labelledby="stagedSourcesTitle">
+            <h2 id="stagedSourcesTitle">Your documents</h2>
+            <label>Add datasheets and guides <input type="file" id="stagedSource" accept="application/pdf,image/*" multiple></label>
+            <ul class="staged-source-list" id="stagedSources" data-count="0"></ul>
+            <p class="staged-hint" id="stagedSourceStatus" role="status">The files you add are opened in this tab and kept in this browser. Portrayal receives nothing.</p>
+            <div class="staged-notice" id="stagedProvider" data-told="false" hidden>
+              <p>Your AI reads these documents to build the device. The pages it reads are sent to your model provider, the company behind the AI you connected, and to nobody else.</p>
+              <button type="button" class="staged-button" id="stagedProviderOk">OK</button>
+            </div>
+          </section>
+
           <div class="staged-controls">
-            <label>Figure <input type="file" id="stagedSource" accept="application/pdf,image/*"></label>
-            <label>Page <input type="number" id="stagedSourcePage" min="1" value="1"></label>
             <label class="staged-fade">Figure <input type="range" id="stagedFade" min="0" max="100" value="35" aria-label="Fade between the figure and the model"> Model</label>
             <button type="button" class="staged-button" id="stagedFlip" aria-pressed="false" title="Flip between the figure and the model (F)">Flip</button>
             <label><input type="checkbox" id="stagedSilk" checked> Silkscreen</label>
           </div>
-          <p class="staged-hint" id="stagedUnderlayStatus" role="status">No figure is open. The file you choose is read in this tab and is sent nowhere.</p>
+          <p class="staged-hint" id="stagedUnderlayStatus" role="status" data-figure="none" data-use="none"></p>
 
           <div class="staged-drawing" id="stagedDrawing" data-record="0"></div>
           <p class="staged-hint" id="stagedDrawStatus" role="status"></p>
+
+          <section class="staged-facts" id="stagedFacts" data-facts="0" data-gaps="0" aria-labelledby="stagedFactsTitle">
+            <h2 id="stagedFactsTitle">What the documents say</h2>
+            <table>
+              <thead><tr><th scope="col">Fact</th><th scope="col">Value</th><th scope="col">Document and page</th></tr></thead>
+              <tbody id="stagedFactRows"></tbody>
+            </table>
+            <h3 id="stagedGapsTitle" hidden>Not found in the documents</h3>
+            <ul class="staged-gaps" id="stagedGaps"></ul>
+          </section>
         </div>
 
         <div class="staged-right">
@@ -122,7 +137,7 @@
               <button type="button" class="staged-button staged-approve" id="stagedApprove">Approve</button>
             </div>
             <label for="stagedNotes">Or say what is wrong, in plain words</label>
-            <textarea id="stagedNotes" rows="3" placeholder="The panel is about 2 mm too wide."></textarea>
+            <textarea id="stagedNotes" rows="3" placeholder="The depth is 310 mm, not 300."></textarea>
             <button type="button" class="staged-button" id="stagedSendNotes">Send notes</button>
             <p class="staged-hint" id="stagedReviewWhy" role="status"></p>
           </section>

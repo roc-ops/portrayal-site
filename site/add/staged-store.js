@@ -1,12 +1,13 @@
 // WHERE THE STAGED ADD A DEVICE PAGE KEEPS A VISITOR'S WORK (Portrayal #1989):
 // this browser's IndexedDB, and nowhere else. Two things under two keys: the
-// session's doc (plain JSON, see staged-session.js) and the figure's file, so
-// a reload can draw the source underlay again without asking for the file. A
-// vendor's PDF does not fit localStorage; a Blob in IndexedDB does.
+// session's doc (plain JSON, see staged-session.js) and the documents the
+// person gave, so a reload can read them and draw the source underlay again
+// without asking for the files. A vendor's PDF does not fit localStorage; a
+// Blob in IndexedDB does.
 //
 //   const store = browserStore();
 //   await store.load() / store.save(doc)              the session's store
-//   await store.loadFigure() / store.saveFigure(f)    {file: Blob, name, type}
+//   await store.loadSources() / store.saveSources(l)  [{file: Blob, name, type}]
 const DB = 'portrayal-add-staged';
 const WORK = 'work';
 
@@ -25,7 +26,7 @@ export function browserStore({name = DB} = {}) {
   return {
     load: () => get('doc'),
     save: doc => put('doc', doc),
-    loadFigure: () => get('figure'),
-    saveFigure: figure => put('figure', figure),
+    loadSources: async () => (await get('sources')) ?? [],
+    saveSources: list => put('sources', list),
   };
 }

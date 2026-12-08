@@ -4468,7 +4468,26 @@ def check_add_underlay(page, base):
 # what a connection attaches to) and a STAND-IN PERSON types in the chat box
 # and answers the review. The lint and the drawing are the library's own, in
 # Pyodide, as on add.html.
-@extra("add-staged.html builds the panel stage with a stand-in agent: the chat both ways, the drawing after each call, the source underlay under it, fade and flip, the action list, the stage review, and the same stage and review after a reload")
+def datasheet_pdf():
+    """A one-page PDF with words on it: the page a fact is read from."""
+    stream = b"BT /F1 12 Tf 72 700 Td (Dimensions \\(W x H x D\\): 440 x 80 x 300 mm) Tj ET"
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, at = b"%PDF-1.4\n", []
+    for n, body in enumerate(objs, 1):
+        at.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (n, body)
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    out += b"".join(b"%010d 00000 n \n" % a for a in at)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+    return out
+
+
+@extra("add-staged.html builds the sources stage and the panel stage with a stand-in agent: the documents read in the tab, the provider notice once, the facts with their pages, the stops, the figure chosen and aligned by tools, the chat both ways, the drawing after each call, fade and flip, the action list, the stage reviews, and the same stage and review after a reload")
 def check_add_staged(page, base):
     bad = []
     page.on("pageerror", lambda e: bad.append(f"staged: uncaught {e}"))
@@ -4477,89 +4496,198 @@ def check_add_staged(page, base):
     page.wait_for_selector("body[data-staged-ready]", timeout=READY_MS)
     agent = lambda name, args=None: page.evaluate("([n, a]) => window.addStaged.session.call(n, a ?? {})", [name, args])
     hears = lambda: page.evaluate("() => window.addStaged.session.next({timeoutMs: 2000})")
+    tools = lambda: [t["name"] for t in page.evaluate("() => window.addStaged.session.tools()")]
+    actions = lambda: page.evaluate("() => window.addStaged.session.record().actions.length")
     drawn = lambda n: page.wait_for_selector(f"#stagedDrawing[data-record='{n}']", timeout=READY_MS)
     model = lambda: page.evaluate("""() => { const i = document.querySelector('#stagedDrawing image.staged-model');
         return i && Object.fromEntries(['x', 'y', 'width', 'height'].map(k => [k, +i.getAttribute(k)])); }""")
     chat = lambda: page.evaluate("() => [...document.querySelectorAll('#stagedChat .staged-say')].map(n => [n.dataset.from, n.textContent])")
+    review = lambda: page.is_visible("#stagedReview")
 
-    # 1. A DEVICE IS STARTED, AND THE CHAT GOES BOTH WAYS. Before a device is
-    # started the agent has only the chat.
-    if [t["name"] for t in page.evaluate("() => window.addStaged.session.tools()")]:
-        bad.append("staged: the agent has stage tools before a device is started")
-    page.fill("#stagedManufacturer", "Acme")
-    page.fill("#stagedModel", "SW 48")
-    page.click("#stagedStart")
-    page.wait_for_selector("#stagedStage[data-stage='panel'][data-state='open']", timeout=READY_MS)
-    names = [t["name"] for t in page.evaluate("() => window.addStaged.session.tools()")]
-    if names != ["set_panel", "submit_stage_for_review"]:
-        bad.append(f"staged: the panel stage's tools are {names}")
+    # 1. THE WORK OPENS ON THE SOURCES STAGE, WITH NO START FORM, AND THE CHAT
+    # GOES BOTH WAYS. Nothing about the device is asked of the person: the
+    # agent names it by a tool of the first stage.
+    if page.query_selector("#stagedStartForm") or page.get_attribute("#stagedStage", "data-stage") != "sources":
+        bad.append("staged: the page does not open on the sources stage with no start form")
+    if tools()[:4] != ["list_sources", "read_page", "look_at_page", "set_device"] or tools()[-1] != "submit_stage_for_review":
+        bad.append(f"staged: the sources stage's tools are {tools()}")
     page.fill("#stagedSay", "It is a 2 RU switch, 440 mm wide.")
     page.click("#stagedSend")
     got = hears()
     if got != {"type": "message", "text": "It is a 2 RU switch, 440 mm wide."}:
         bad.append(f"staged: what the person typed reached the agent as {got}")
-    agent("say", {"text": "I will set the panel from that."})
-    if chat() != [["person", "It is a 2 RU switch, 440 mm wide."], ["agent", "I will set the panel from that."]]:
+    agent("say", {"text": "I will read your documents first."})
+    if chat() != [["person", "It is a 2 RU switch, 440 mm wide."], ["agent", "I will read your documents first."]]:
         bad.append(f"staged: the chat shows {chat()}")
 
-    # 2. THE DRAWING FOLLOWS EVERY CALL. The model is an image of the library's
-    # own drawing, placed in the face's millimetres: the face's top-left is
-    # (0, 0), and the kit's PROPOSAL band sits above it, at negative y.
-    panel = {"width": 430, "height": 80, "depth": 300, "ru": 2, "source": "Datasheet p. 2"}
-    got = agent("set_panel", panel)
-    if not got.get("ok"):
-        return bad + [f"staged: set_panel was refused: {got}"]
-    drawn(1)
-    first = model()
-    if not first or (first["x"], first["width"], first["y"] + first["height"]) != (0, 430, 80) or first["y"] > 0:
-        bad.append(f"staged: the panel is not drawn at its 430 x 80 mm from the face's top-left: {first}")
-    agent("set_panel", {**panel, "width": 440})
-    drawn(2)
-    if (model() or {}).get("width") != 440:
-        bad.append(f"staged: the drawing did not follow the second call: {model()}")
-
-    # 3. THE SOURCE UNDERLAY IS UNDER THE MODEL. The figure is a 440 x 80 mm
-    # face drawn at 2 px/mm with its top-left at pixel (60, 70). The agent
-    # scales it, proves the scale and says where the face's corner is; the
-    # figure then sits under the model in the same millimetres.
+    # 2. THE PERSON GIVES DOCUMENTS AND IS TOLD ONCE WHERE THE PAGES GO. The
+    # notice comes up with the first document, and the agent reads no page
+    # until the person has pressed OK. The files themselves go nowhere.
     asked = []
     page.on("request", lambda r: asked.append((r.method, r.url, r.post_data)))
-    page.set_input_files("#stagedSource", {"name": "face.png", "mimeType": "image/png", "buffer": underlay_png()})
+    if page.is_visible("#stagedProvider"):
+        bad.append("staged: the provider notice is up before there is a document to read")
+    page.set_input_files("#stagedSource", [
+        {"name": "sheet.pdf", "mimeType": "application/pdf", "buffer": datasheet_pdf()},
+        {"name": "face.png", "mimeType": "image/png", "buffer": underlay_png()}])
     try:
-        page.wait_for_selector("#stagedUnderlayStatus[data-figure='unscaled']", timeout=READY_MS)
+        page.wait_for_selector("#stagedSources[data-count='2']", timeout=READY_MS)
     except Exception:
-        return bad + [f"staged: the figure did not open: {page.text_content('#stagedUnderlayStatus')!r}"]
+        return bad + [f"staged: the documents did not open: {page.text_content('#stagedSourceStatus')!r}"]
+    if not page.is_visible("#stagedProvider") or "sent to your model provider" not in page.text_content("#stagedProvider"):
+        bad.append("staged: with documents added the person is not told the pages go to their model provider")
+    got = agent("read_page", {"document": "sheet.pdf", "page": 1})
+    if "has not been told yet" not in got.get("refused", ""):
+        bad.append(f"staged: a page was read before the person was told where it goes: {got}")
+    page.click("#stagedProviderOk")
+    page.wait_for_selector("#stagedProvider[data-told='true']", state="attached", timeout=READY_MS)
+    if page.is_visible("#stagedProvider"):
+        bad.append("staged: the provider notice stays up after OK")
+    got = agent("list_sources")
+    if got.get("result") != [{"document": "sheet.pdf", "kind": "pdf", "pages": 1}, {"document": "face.png", "kind": "image", "pages": 1}]:
+        bad.append(f"staged: list_sources answers {got}")
+    got = agent("read_page", {"document": "sheet.pdf", "page": 1})
+    if "440 x 80 x 300 mm" not in (got.get("result") or {}).get("text", ""):
+        bad.append(f"staged: read_page did not give the page's words: {got}")
+    # a look is a picture of the page with the numbers that turn a point on it into figure pixels
+    got = (agent("look_at_page", {"document": "face.png", "page": 1, "box": [60, 70, 940, 230]}).get("result") or {})
+    seen = {k: got.get(k) for k in ("box", "width", "height", "reduction", "figure")}
+    if seen != {"box": [60, 70, 940, 230], "width": 880, "height": 160, "reduction": 1, "figure": {"width": 1000, "height": 300}} \
+            or not str((got.get("image") or {}).get("data", "")).startswith("iVBORw0KGgo"):
+        bad.append(f"staged: look_at_page answers {seen} with image {str(got.get('image'))[:60]}")
+    if "no document named" not in agent("read_page", {"document": "missing.pdf", "page": 1}).get("refused", ""):
+        bad.append("staged: a document that was not given is not refused in words")
+
+    # 3. THE FACTS, EACH WITH ITS DOCUMENT AND PAGE, AND WHAT STOPS THE WORK.
+    # A device the library holds and a modular chassis are said by the page
+    # itself, before anything is drawn.
+    held = page.evaluate("async () => { const d = (await (await fetch('/assets/dist/devices.json')).json()).devices[0]; return [d.ns, d.name, d.manufacturer, d.model]; }")
+    named = {"vendor": "acme", "name": "sw-48", "manufacturer": "Acme", "model": "SW-48", "form": "fixed", "document": "sheet.pdf", "page": 1}
+    agent("set_device", {**named, "vendor": held[0], "name": held[1], "manufacturer": held[2], "model": held[3]})
+    try:
+        page.wait_for_selector("#stagedStops:not([hidden]) [data-stop='in-library']", timeout=READY_MS)
+    except Exception:
+        bad.append(f"staged: a device the library holds ({held[0]}/{held[1]}) is not said to be there")
+    agent("set_device", {**named, "form": "modular"})
+    stops = page.evaluate("() => [...document.querySelectorAll('#stagedStops [data-stop]')].map(n => n.dataset.stop)")
+    if stops != ["modular"] or "modular chassis" not in page.text_content("#stagedStops"):
+        bad.append(f"staged: a modular chassis shows the stops {stops}")
+    agent("set_device", named)
+    if page.is_visible("#stagedStops") or page.text_content("#stagedDevice") != "Acme SW-48":
+        bad.append(f"staged: a new fixed device still shows a stop, or is named {page.text_content('#stagedDevice')!r}")
+    for fact, value in {"part-numbers": "SW-48-AC", "width": "440 mm", "height": "80 mm", "depth": "300 mm",
+                        "rack-units": "2", "power": "150 W"}.items():
+        agent("set_fact", {"fact": fact, "value": value, "document": "sheet.pdf", "page": 1, "where": "the dimensions line"})
+    if "`document` is required" not in agent("set_fact", {"fact": "airflow", "value": "front to back"}).get("refused", ""):
+        bad.append("staged: a fact with no document and page was taken")
+    agent("set_gap", {"fact": "airflow", "note": "no document states a direction"})
+    page.wait_for_selector("#stagedFacts[data-facts='6'][data-gaps='1']", timeout=READY_MS)
+    rows = page.evaluate("() => [...document.querySelectorAll('#stagedFactRows tr')].map(r => [...r.children].map(c => c.textContent))")
+    if ["Power", "150 W", "sheet.pdf, page 1, the dimensions line"] not in rows or rows[0] != ["Manufacturer", "Acme", "sheet.pdf, page 1"]:
+        bad.append(f"staged: the facts table reads {rows}")
+    if page.text_content("#stagedGaps") != "Airflow: no document states a direction" or not page.is_visible("#stagedGapsTitle"):
+        bad.append(f"staged: the gap is shown as {page.text_content('#stagedGaps')!r}")
+    got = agent("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "not open" or review():
+        bad.append(f"staged: the sources stage went to review with no figure settled: {got}")
+
+    # 4. THE AGENT CHOOSES THE FIGURE AND ALIGNS IT. The figure is a 440 x 80 mm
+    # face drawn at 2 px/mm with its top-left at pixel (60, 70). The agent
+    # scales it, proves the scale, gives the panel's outline for the face-on
+    # check and says where the face's corner is. Only then is it drawn, in the
+    # face's millimetres, for the person to look at before anything is built.
+    got = agent("choose_figure", {"document": "face.png", "page": 1, "view": "face-on"})
+    if (got.get("result") or {}).get("figure", {}).get("width") != 1000:
+        return bad + [f"staged: the figure was not chosen: {got}"]
+    page.wait_for_selector("#stagedUnderlayStatus[data-figure='unscaled']", timeout=READY_MS)
     if page.query_selector("#stagedDrawing .source-underlay"):
-        bad.append("staged: a figure with no scale is drawn under the model")
+        bad.append("staged: a figure with no scale is drawn")
     got = agent("underlay_set_scale", {"fit": [{"a": {"x": 60, "y": 70}, "b": {"x": 940, "y": 70}, "mm": 440}],
                                        "proof": {"a": {"x": 60, "y": 70}, "b": {"x": 60, "y": 230}, "mm": 80}})
     if not (got.get("ok") and got["result"].get("pxPerMm") == 2 and got["result"]["proof"]["ok"]):
         bad.append(f"staged: the scale was not fitted and proved: {got}")
+    if agent("underlay_orthographic", {"box": [60, 70, 940, 230], "width": 440, "height": 80}).get("result", {}).get("verdict") != "measure":
+        bad.append("staged: the face-on check did not pass on the panel's outline")
     agent("underlay_set_origin", {"x": 60, "y": 70})
+    figure_at = lambda: page.evaluate("""() => { const i = document.querySelector('#stagedDrawing svg .source-underlay image');
+        return i && Object.fromEntries(['x', 'y', 'width', 'height'].map(k => [k, +i.getAttribute(k)])); }""")
     try:
+        page.wait_for_selector("#stagedUnderlayStatus[data-use='measure']", timeout=READY_MS)
         page.wait_for_selector("#stagedDrawing .source-underlay image", state="attached", timeout=READY_MS)
     except Exception:
-        return bad + ["staged: the scaled figure is not drawn under the model"]
-    layers = page.evaluate("""() => { const svg = document.querySelector('#stagedDrawing svg');
-        const i = svg.querySelector('.source-underlay image');
-        return {order: [...svg.children].map(n => n.getAttribute('class')),
-                figure: Object.fromEntries(['x', 'y', 'width', 'height'].map(k => [k, +i.getAttribute(k)])),
-                grid: svg.querySelectorAll('.underlay-grid line').length}; }""")
-    if layers["order"][:2] != ["source-underlay", "staged-model"]:
-        bad.append(f"staged: the figure is not under the model: {layers['order']}")
-    if layers["figure"] != {"x": -30, "y": -35, "width": 500, "height": 150}:
-        bad.append(f"staged: the figure is not placed in the face's millimetres: {layers['figure']}")
-    if not layers["grid"]:
+        return bad + [f"staged: the aligned figure is not drawn: {page.text_content('#stagedUnderlayStatus')!r}"]
+    if figure_at() != {"x": -30, "y": -35, "width": 500, "height": 150}:
+        bad.append(f"staged: the figure is not placed in the face's millimetres: {figure_at()}")
+    if not page.evaluate("() => document.querySelectorAll('#stagedDrawing .underlay-grid line').length"):
         bad.append("staged: the underlay has no grid")
-    # The figure went nowhere: after it was chosen the page asked only for
-    # static files, by GET, from this site or the Pyodide CDN.
+    # THE SOURCES REVIEW, and a correction in words: the agent moves the figure.
+    got = agent("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "open":
+        return bad + [f"staged: the sources stage did not open its review: {got}"]
+    page.wait_for_selector("#stagedReview[data-stage='sources']:not([hidden])", timeout=READY_MS)
+    if "document and page" not in page.text_content("#stagedReviewShows"):
+        bad.append(f"staged: the sources review does not say what it shows: {page.text_content('#stagedReviewShows')!r}")
+    if "waiting for its stage review" not in agent("underlay_shift", {"dx": 2}).get("refused", ""):
+        bad.append("staged: the figure was moved while its review was waiting")
+    page.fill("#stagedNotes", "The figure is about 2 mm too far right.")
+    page.click("#stagedSendNotes")
+    got = hears()
+    if got != {"type": "verdict", "stage": "sources", "approved": False, "notes": "The figure is about 2 mm too far right."}:
+        bad.append(f"staged: the notes on the figure reached the agent as {got}")
+    agent("underlay_shift", {"dx": -2})
+    # the page's policy allows no eval, so the drawing is polled, not waited on with a script
+    for _ in range(50):
+        if (figure_at() or {}).get("x") == -32:
+            break
+        page.wait_for_timeout(100)
+    if (figure_at() or {}).get("x") != -32:
+        bad.append(f"staged: the person said 2 mm too far right and the figure is at {figure_at()}")
+    agent("underlay_shift", {"dx": 2})
+    agent("submit_stage_for_review")
+    page.wait_for_selector("#stagedReview[data-stage='sources']:not([hidden])", timeout=READY_MS)
+    page.click("#stagedApprove")
+    got = hears()
+    if got != {"type": "verdict", "stage": "sources", "approved": True, "next": "panel"}:
+        bad.append(f"staged: the approval of the sources reached the agent as {got}")
+    page.wait_for_selector("#stagedStage[data-stage='panel'][data-state='open']", timeout=READY_MS)
+    if tools() != ["set_panel", "underlay_measure", "underlay_status", "submit_stage_for_review"]:
+        bad.append(f"staged: the panel stage's tools are {tools()}")
+    if "approved and protected" not in agent("underlay_shift", {"dx": 2}).get("refused", ""):
+        bad.append("staged: the approved alignment was moved from the panel stage")
+    if agent("underlay_measure", {"a": {"x": 60, "y": 70}, "b": {"x": 60, "y": 230}}).get("result", {}).get("mm") != 80:
+        bad.append("staged: measuring is not a tool of the panel stage")
+    # The documents went nowhere: since they were chosen the page asked only
+    # for static files, by GET, from this site or the Pyodide CDN.
+    if not any("/vendor/pdfjs/" in u for _, u, _ in asked):
+        bad.append("staged: the vendored PDF.js was not what read the PDF")
     for method, url, body in asked:
         if url.startswith(("blob:", "data:")):
             continue
         if method != "GET" or body or not url.startswith((base + "/", "https://cdn.jsdelivr.net/pyodide/")):
-            bad.append(f"staged: after the figure was chosen the page made a request that could carry it: {method} {url[:120]}")
+            bad.append(f"staged: after the documents were chosen the page made a request that could carry them: {method} {url[:120]}")
 
-    # 4. A FADE AND A QUICK FLIP between the figure and the model, and the
+    # 5. THE DRAWING FOLLOWS EVERY CALL. The model is an image of the library's
+    # own drawing, placed in the face's millimetres: the face's top-left is
+    # (0, 0), and the kit's PROPOSAL band sits above it, at negative y. The
+    # figure the sources stage aligned is under it.
+    at = actions()
+    panel = {"width": 430, "height": 80, "depth": 300, "ru": 2, "source": "Datasheet p. 1"}
+    got = agent("set_panel", panel)
+    if not got.get("ok"):
+        return bad + [f"staged: set_panel was refused: {got}"]
+    drawn(at + 1)
+    first = model()
+    if not first or (first["x"], first["width"], first["y"] + first["height"]) != (0, 430, 80) or first["y"] > 0:
+        bad.append(f"staged: the panel is not drawn at its 430 x 80 mm from the face's top-left: {first}")
+    agent("set_panel", {**panel, "width": 440})
+    drawn(at + 2)
+    if (model() or {}).get("width") != 440:
+        bad.append(f"staged: the drawing did not follow the second call: {model()}")
+    order = page.evaluate("() => [...document.querySelector('#stagedDrawing svg').children].map(n => n.getAttribute('class'))")
+    if order[:2] != ["source-underlay", "staged-model"] or figure_at() != {"x": -30, "y": -35, "width": 500, "height": 150}:
+        bad.append(f"staged: the figure is not under the model: {order}, at {figure_at()}")
+
+    # 6. A FADE AND A QUICK FLIP between the figure and the model, and the
     # drawing can leave silkscreen out.
     opacity = lambda: page.evaluate("""() => { const svg = document.querySelector('#stagedDrawing svg');
         return [+svg.querySelector('.source-underlay').getAttribute('opacity'), +svg.querySelector('.staged-model').getAttribute('opacity')]; }""")
@@ -4589,13 +4717,14 @@ def check_add_staged(page, base):
     page.check("#stagedSilk")
     page.wait_for_selector("#stagedDrawing[data-silkscreen='on']", timeout=READY_MS)
 
-    # 5. THE ACTION LIST shows each call of the open stage, and a click
+    # 7. THE ACTION LIST shows each call of the open stage, and a click
     # outlines what the call changed. A refused call is listed and outlines
     # nothing.
     agent("set_panel", {**panel, "width": -1})
-    drawn(3)
+    drawn(at + 3)
     rows = page.evaluate("() => [...document.querySelectorAll('#stagedActions button')].map(b => [b.dataset.kind, b.dataset.ok, b.textContent])")
-    want = [["call", "true", "set_panel: 430 x 80 x 300 mm, 2 RU, rack"], ["call", "true", "set_panel: 440 x 80 x 300 mm, 2 RU, rack"],
+    want = [["call", "false", "underlay_shift was refused"], ["call", "true", "underlay_measure: 80 mm"],
+            ["call", "true", "set_panel: 430 x 80 x 300 mm, 2 RU, rack"], ["call", "true", "set_panel: 440 x 80 x 300 mm, 2 RU, rack"],
             ["call", "false", "set_panel was refused"]]
     if rows != want:
         bad.append(f"staged: the action list reads {rows}")
@@ -4603,18 +4732,17 @@ def check_add_staged(page, base):
         return r && [+r.getAttribute('x'), +r.getAttribute('y'), +r.getAttribute('width'), +r.getAttribute('height')]; }""")
     if outline():
         bad.append("staged: something is outlined before an action is clicked")
-    page.click("#stagedActions button[data-index='0']")
+    page.click(f"#stagedActions button[data-index='{at}']")
     if outline() != [0, 0, 430, 80]:
         bad.append(f"staged: clicking the first call outlines {outline()}, not the 430 x 80 panel it set")
-    if "Datasheet p. 2" not in page.text_content("#stagedActionDetail"):
+    if "Datasheet p. 1" not in page.text_content("#stagedActionDetail"):
         bad.append(f"staged: the clicked action does not say its source: {page.text_content('#stagedActionDetail')!r}")
-    page.click("#stagedActions button[data-index='2']")
+    page.click(f"#stagedActions button[data-index='{at + 2}']")
     if outline() or "must be more than 0" not in page.text_content("#stagedActionDetail"):
         bad.append(f"staged: a refused call outlines {outline()} and says {page.text_content('#stagedActionDetail')!r}")
 
-    # 6. THE PAGE DECIDES WHEN A REVIEW OPENS. A rack device with no rack
+    # 8. THE PAGE DECIDES WHEN A REVIEW OPENS. A rack device with no rack
     # units fails the stage's check (lint L125), so asking opens nothing.
-    review = lambda: page.is_visible("#stagedReview")
     agent("set_panel", {k: v for k, v in panel.items() if k != "ru"})
     got = agent("submit_stage_for_review")
     if got.get("result", {}).get("review") != "not open" or not got["result"].get("failures") or review():
@@ -4623,7 +4751,7 @@ def check_add_staged(page, base):
     got = agent("submit_stage_for_review")
     if got.get("result", {}).get("review") != "open":
         return bad + [f"staged: a stage whose checks pass did not open its review: {got}"]
-    page.wait_for_selector("#stagedReview:not([hidden])", timeout=READY_MS)
+    page.wait_for_selector("#stagedReview[data-stage='panel']:not([hidden])", timeout=READY_MS)
     if page.get_attribute("#stagedStage", "data-state") != "review" or page.is_disabled("#stagedApprove"):
         bad.append("staged: the open review does not offer approve")
     if "source underlay" not in page.text_content("#stagedReviewShows"):
@@ -4643,10 +4771,10 @@ def check_add_staged(page, base):
     page.wait_for_selector("#stagedReview:not([hidden])", timeout=READY_MS)
     page.fill("#stagedSay", "Looks right now.")
     page.click("#stagedSend")                               # typed, and not yet given to the agent
-    n = page.evaluate("() => window.addStaged.session.record().actions.length")
+    n = actions()
     drawn(n)
 
-    # 7. A RELOAD RETURNS TO THE SAME STAGE AND THE SAME PENDING REVIEW, with
+    # 9. A RELOAD RETURNS TO THE SAME STAGE AND THE SAME PENDING REVIEW, with
     # the chat, the drawing and the figure under it, and nothing asked again.
     said = chat()
     page.evaluate("() => window.addStaged.session.saved()")
@@ -4661,6 +4789,9 @@ def check_add_staged(page, base):
         bad.append("staged: after a reload the pending stage review is not up")
     if chat() != said:
         bad.append(f"staged: after a reload the chat reads {chat()}")
+    if page.is_visible("#stagedProvider") or page.get_attribute("#stagedFacts", "data-facts") != "6" \
+            or page.get_attribute("#stagedSources", "data-count") != "2":
+        bad.append("staged: after a reload the person is told about the provider again, or the facts or the documents are gone")
     if (model() or {}).get("width") != 440 or page.get_attribute("#stagedUnderlayStatus", "data-figure") != "proved":
         bad.append(f"staged: after a reload the model is {model()} and the figure is {page.get_attribute('#stagedUnderlayStatus', 'data-figure')}")
     got = hears()
@@ -4675,20 +4806,19 @@ def check_add_staged(page, base):
     if "approved and protected" not in agent("set_panel", panel).get("refused", ""):
         bad.append("staged: an approved stage was changed")
 
-    # 8. ANOTHER DEVICE can be started, and only then is the saved work
-    # replaced: asking for the form changes nothing by itself.
+    # 10. ANOTHER DEVICE can be started, and only then is the saved work
+    # replaced: the first click says what the second will do.
     page.click("#stagedNew")
-    if not page.is_visible("#stagedStartForm") or "replaces" not in page.text_content("#stagedStartWhy"):
-        bad.append("staged: 'Start another device' does not show the form with what it replaces")
+    if "replaces" not in page.text_content("#stagedNew"):
+        bad.append("staged: 'Start another device' does not say what it replaces before it does it")
     if page.evaluate("() => window.addStaged.session.view().device?.name") != "sw-48":
-        bad.append("staged: asking for the start form already dropped the saved device")
-    page.fill("#stagedManufacturer", "Acme")
-    page.fill("#stagedModel", "SW-24")
-    page.click("#stagedStart")
-    page.wait_for_selector("#stagedStage[data-stage='panel'][data-state='open']", timeout=READY_MS)
+        bad.append("staged: one click on 'Start another device' already dropped the saved device")
+    page.click("#stagedNew")
+    page.wait_for_selector("#stagedStage[data-stage='sources'][data-state='open']", timeout=READY_MS)
+    page.wait_for_selector("#stagedSources[data-count='0']", state="attached", timeout=READY_MS)
     left = page.evaluate("""() => { const v = window.addStaged.session.view();
-        return [v.device.name, v.actions.length, v.chat.length, v.underlay, document.querySelector('#stagedDrawing svg')]; }""")
-    if left != ["sw-24", 0, 0, None, None]:
+        return [v.device, v.actions.length, v.chat.length, v.underlay, v.sources.facts.length, document.querySelector('#stagedDrawing svg')]; }""")
+    if left != [None, 0, 0, None, 0, None]:
         bad.append(f"staged: a new device starts with the last one's work: {left}")
     return bad
 
