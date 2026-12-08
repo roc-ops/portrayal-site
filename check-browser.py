@@ -4823,6 +4823,183 @@ def check_add_staged(page, base):
     return bad
 
 
+@extra("add-staged.html, the API key connection: nothing is sent with no key, a key builds the panel through a scripted provider and takes a spoken correction, the token count runs, a provider error reads in plain words, and the key stays in the tab unless remembered")
+def check_add_staged_api(page, base):
+    """Portrayal #1990. The provider is scripted here, by a route on its address:
+    no model is called and no key is needed. Every request the page makes to an
+    address that is not this site or the Pyodide CDN is kept, so the check can
+    say the key went to the provider's one address and nowhere else."""
+    bad = []
+    KEY = "sk-ant-check-not-a-key"
+    PROVIDER = "https://api.anthropic.com/v1/messages"
+    panel = {"width": 440, "height": 43.6, "depth": 300, "ru": 1, "source": "The person said so"}
+    say = lambda t: {"type": "text", "text": t}
+    use = lambda i, name, args: {"type": "tool_use", "id": i, "name": name, "input": args}
+    script = [
+        {"stop_reason": "tool_use", "usage": {"input_tokens": 2000, "output_tokens": 100},
+         "content": [say("I will set the panel."), use("tu_1", "set_panel", panel), use("tu_2", "submit_stage_for_review", {})]},
+        {"usage": {"input_tokens": 100, "cache_read_input_tokens": 2100, "output_tokens": 20}, "content": [say("The panel is ready for your review.")]},
+        {"stop_reason": "tool_use", "usage": {"input_tokens": 50, "output_tokens": 50},
+         "content": [use("tu_3", "set_panel", panel | {"width": 438}), use("tu_4", "submit_stage_for_review", {})]},
+        {"usage": {"input_tokens": 50, "output_tokens": 30}, "content": [say("Now 438 mm wide.")]},
+        {"status": 400, "error": {"type": "invalid_request_error", "message": "prompt is too long"}},
+        {"status": 401, "error": {"type": "authentication_error", "message": "invalid x-api-key"}},
+        {"usage": {"input_tokens": 10, "output_tokens": 5}, "content": [say("Yes, still here.")]},
+    ]
+    sent, elsewhere = [], []
+    cors = {"access-control-allow-origin": "*", "access-control-allow-headers": "*"}
+
+    def provider(route):
+        req = route.request
+        if req.method == "OPTIONS":
+            return route.fulfill(status=204, headers=cors)
+        sent.append({"url": req.url, "headers": req.headers, "body": req.post_data_json})
+        r = script.pop(0) if script else {"status": 500, "error": {"type": "api_error", "message": "the check's script ran out"}}
+        if "status" in r:
+            return route.fulfill(status=r["status"], headers=cors, json={"type": "error", "error": r["error"]})
+        route.fulfill(status=200, headers=cors, json={"id": f"msg_{len(sent)}", "type": "message", "role": "assistant",
+                                                       "model": "claude-opus-5-5", "stop_reason": "end_turn", **r})
+    page.route("https://api.anthropic.com/**", provider)
+    page.on("request", lambda r: None if r.url.startswith((base + "/", "blob:", "data:", "https://cdn.jsdelivr.net/", "https://fonts.g"))
+            else elsewhere.append(f"{r.method} {r.url}"))
+    page.on("pageerror", lambda e: bad.append(f"staged api: uncaught {e}"))
+    page.set_viewport_size({"width": 1400, "height": 900})
+
+    def load():
+        page.wait_for_selector("body[data-staged-ready]", timeout=READY_MS)
+        page.wait_for_selector("body[data-staged-api-ready]", timeout=READY_MS)
+    chat = lambda: page.evaluate("() => [...document.querySelectorAll('#stagedChat .staged-say')].map(n => [n.dataset.from, n.textContent])")
+    stores = lambda: page.evaluate("""() => [Object.values({...sessionStorage}), Object.values({...localStorage})]""")
+    idle = lambda: page.wait_for_selector("#stagedApi[data-connected='true'][data-busy='false']", timeout=READY_MS)
+    def says(text):
+        page.fill("#stagedSay", text)
+        page.click("#stagedSend")
+
+    page.goto(f"{base}/add-staged.html", wait_until="load")
+    load()
+    page.fill("#stagedManufacturer", "Acme")
+    page.fill("#stagedModel", "SW 48")
+    page.click("#stagedStart")
+    page.wait_for_selector("#stagedStage[data-stage='panel'][data-state='open']", timeout=READY_MS)
+
+    # 1. THE PAGE SAYS WHERE THE KEY IS KEPT AND WHERE IT IS SENT, before one is given.
+    where = page.text_content("#stagedApiWhere")
+    for must in ("stays in this tab", "on this device", "only to Anthropic", "api.anthropic.com", "Portrayal never receives it"):
+        if must not in where:
+            bad.append(f"staged api: the page does not say {must!r} about the key: {where!r}")
+    if not page.is_visible("#stagedApiForm") or page.is_checked("#stagedApiRemember") or page.get_attribute("#stagedApiKey", "type") != "password":
+        bad.append("staged api: the key form is not up, or it remembers by default, or it shows the key as it is typed")
+
+    # 2. WITH NO KEY NOTHING IS SENT: what is typed waits.
+    says("It is a 1 RU switch, 440 x 43.6 x 300 mm.")
+    page.wait_for_timeout(300)
+    if sent or "No AI is connected" not in page.text_content("#stagedApiStatus"):
+        bad.append(f"staged api: with no key the page sent {len(sent)} request(s), or does not say no AI is connected")
+
+    # 3. A KEY, AND THE MODEL BUILDS THE PANEL through the page's tools and
+    # answers in the page's chat. The review opens because the page's own
+    # checks passed (real lint, in the page's Python).
+    page.fill("#stagedApiKey", KEY)
+    page.click("#stagedApiConnect")
+    try:
+        page.wait_for_selector("#stagedReview:not([hidden])", timeout=READY_MS)
+        idle()
+    except Exception:
+        return bad + [f"staged api: the scripted model did not reach a stage review: chat {chat()}, {len(sent)} request(s)"]
+    if chat() != [["person", "It is a 1 RU switch, 440 x 43.6 x 300 mm."], ["agent", "I will set the panel."], ["agent", "The panel is ready for your review."]]:
+        bad.append(f"staged: the chat reads {chat()}")
+    first = sent[0] if sent else {"url": "", "headers": {}, "body": {}}
+    if first["url"] != PROVIDER or first["headers"].get("x-api-key") != KEY:
+        bad.append(f"staged api: the first request went to {first['url']} with key {first['headers'].get('x-api-key')!r}")
+    tools = [t["name"] for t in first["body"].get("tools", [])]
+    told = "\n".join(b.get("text", "") for b in first["body"].get("messages", [{}])[0].get("content", []))
+    if "set_panel" not in tools or "submit_stage_for_review" not in tools:
+        bad.append(f"staged api: the model was given the tools {tools}")
+    if "The rack face is not the chassis" not in told or "1 RU switch" not in told:
+        bad.append("staged api: the model was not given the stage's instructions from the guide with what the person typed")
+    page.wait_for_selector("#stagedDrawing[data-record='2']", timeout=READY_MS)
+    if page.evaluate("() => +document.querySelector('#stagedDrawing image.staged-model')?.getAttribute('width')") != 440:
+        bad.append("staged api: the panel the model set is not drawn")
+
+    # 4. THE RUNNING TOKEN COUNT: both requests, cached input included.
+    got = [page.get_attribute("#stagedApiTokens", "data-input"), page.get_attribute("#stagedApiTokens", "data-output")]
+    if got != ["4200", "120"] or "4,200 in, 120 out" not in page.text_content("#stagedApiTokens"):
+        bad.append(f"staged api: the token count reads {got} {page.text_content('#stagedApiTokens')!r}, not 4200 in and 120 out")
+
+    # 5. THE KEY IS IN THIS TAB ONLY, because nobody asked for it to be remembered.
+    if stores() != [[KEY], []]:
+        bad.append("staged api: by default the key is not held in the tab's storage alone")
+    if "kept in this tab only" not in page.text_content("#stagedApiHeld") or KEY in page.content():
+        bad.append("staged api: the page does not say the key is kept in this tab only, or it shows the key")
+
+    # 6. ONE SPOKEN CORRECTION, as a stage review's notes: the model changes
+    # the panel and the review comes back.
+    page.fill("#stagedNotes", "About 2 mm too wide.")
+    page.click("#stagedSendNotes")
+    try:
+        page.wait_for_selector("#stagedDrawing[data-record='5']", timeout=READY_MS)
+        page.wait_for_selector("#stagedReview:not([hidden])", timeout=READY_MS)
+        idle()
+    except Exception:
+        return bad + [f"staged api: the correction did not come back as a review: chat {chat()}"]
+    if chat()[-1] != ["agent", "Now 438 mm wide."] or page.evaluate("() => +document.querySelector('#stagedDrawing image.staged-model')?.getAttribute('width')") != 438:
+        bad.append(f"staged api: after the correction the chat ends {chat()[-1:]} and the panel is not 438 wide")
+    if "About 2 mm too wide." not in json.dumps(sent[2]["body"]["messages"][-1]):
+        bad.append("staged api: the person's notes did not reach the model")
+    if any(r["body"]["tools"] != first["body"]["tools"] or r["body"]["system"] != first["body"]["system"] for r in sent):
+        bad.append("staged api: the tools or the system prompt changed between requests of one conversation")
+
+    # 7. A PROVIDER ERROR, IN THE CHAT, IN PLAIN WORDS, and not as the AI's.
+    says("And the depth?")
+    page.wait_for_selector("#stagedChat .staged-say[data-from='page']", timeout=READY_MS)
+    last = chat()[-1]
+    if last[0] != "page" or "Anthropic could not take the request" not in last[1] or "prompt is too long" not in last[1] or "invalid_request_error" in last[1]:
+        bad.append(f"staged api: the provider's error reads {last}")
+
+    # 8. A RELOAD OF THE TAB STILL HAS THE KEY; a key the provider refuses is
+    # said so, dropped, and the form comes back.
+    page.evaluate("() => window.addStaged.session.saved()")
+    page.reload(wait_until="load")
+    load()
+    try:
+        idle()
+    except Exception:
+        bad.append("staged api: after a reload of the tab the key was gone")
+    says("Still there?")
+    try:
+        page.wait_for_selector("#stagedApi[data-connected='false']", timeout=READY_MS)
+    except Exception:
+        return bad + ["staged api: a key the provider refused stayed connected"]
+    if "did not accept the key" not in chat()[-1][1] or not page.is_visible("#stagedApiForm") or stores() != [[], []]:
+        bad.append(f"staged api: after a refused key the chat ends {chat()[-1:]}, or the form is not back, or the key is still stored")
+
+    # 9. REMEMBERED ONLY WHEN ASKED, and forgotten when asked. The message the
+    # refused key could not send was kept, and goes with the key that works.
+    page.fill("#stagedApiKey", KEY)
+    page.check("#stagedApiRemember")
+    page.click("#stagedApiConnect")
+    try:
+        page.wait_for_selector("#stagedApiTokens[data-output='5']", timeout=READY_MS)
+        idle()
+    except Exception:
+        bad.append("staged api: the message kept from the refused key was not sent once a key worked")
+    if chat()[-1] != ["agent", "Yes, still here."] or "Still there?" not in json.dumps(sent[-1]["body"]["messages"][-1]):
+        bad.append(f"staged api: the kept message was not answered: {chat()[-1:]}")
+    if stores() != [[], [KEY]] or "remembered on this device" not in page.text_content("#stagedApiHeld"):
+        bad.append("staged api: a key the person asked to remember is not kept on the device, or the page does not say so")
+    page.click("#stagedApiForget")
+    page.wait_for_selector("#stagedApi[data-connected='false']", timeout=READY_MS)
+    if stores() != [[], []] or not page.is_visible("#stagedApiForm"):
+        bad.append("staged api: 'Forget the key' left it stored, or did not bring the form back")
+
+    # 10. THE KEY WENT TO THE PROVIDER'S ONE ADDRESS AND NOWHERE ELSE.
+    if any(u != f"POST {PROVIDER}" for u in elsewhere):
+        bad.append(f"staged api: the page asked somewhere else: {sorted(set(elsewhere))[:4]}")
+    if len(sent) != 7:
+        bad.append(f"staged api: the provider was asked {len(sent)} times, not the script's 7")
+    return bad
+
+
 # PROPOSAL TEXT IN THE KIT'S SHELL (Portrayal 0f414da24, a third kit
 # review): the shell's tree rows a legend by its words, and once put them into
 # innerHTML unescaped. /add itself shows faces as images and 3D, not the shell,

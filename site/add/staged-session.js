@@ -26,6 +26,10 @@
 //                         {type: 'verdict', stage, approved: true, next} or
 //                         {type: 'verdict', stage, approved: false, notes}
 //   s.say(text)           the agent's words, onto the page's chat
+//   s.note(text)          the connection's own words onto the chat, not the
+//                         agent's: a provider error, in plain words
+//   s.tools({all: true})  every tool the session can ever offer, for a
+//                         connection that has to declare its tools once
 //
 // A connection that has a chat of its own to carry (an API loop: the person's
 // words go in as user turns, the model's text comes out through say) uses next
@@ -35,8 +39,12 @@
 //
 // FOR THE PAGE
 //   s.on(fn)              fn(view) after every change; returns the unsubscribe
-//   s.view()              {notice, device, stage, review, actions, files,
-//                         sources, underlay, told, chat}. `review` is the kit's
+//   s.view()              {notice, work, device, stage, review, actions, files,
+//                         sources, underlay, told, chat}. `work` is a number
+//                         that changes only when the person starts over: a
+//                         connection keeps one conversation per work. `device`
+//                         is not that: it goes from null to a name in the
+//                         middle of a work, and may be corrected. `review` is the kit's
 //                         open stage review or null, and is the only thing the
 //                         page shows a review from. `sources` is the kit's
 //                         build.sources(): the facts, the gaps, the figure, the
@@ -212,10 +220,11 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
 
   let notice = '';
   let held = false;       // the store holds work this page could not reopen
+  let work = 1;           // which work this is: it changes only when the person starts over
   let saving = Promise.resolve();
   function save() {
     if (held) return;       // work that could not be reopened stays as it was saved
-    const doc = {format: 2, record: build.record(), chat: chat.map(c => ({...c})), inbox: inbox.map(e => ({...e})), told: {...told}};
+    const doc = {format: 2, record: build.record(), chat: chat.map(c => ({...c})), inbox: inbox.map(e => ({...e})), told: {...told}, work};
     saving = saving.then(() => store.save(doc)).catch(e => { notice = `This work could not be saved in the browser: ${e.message}`; });
   }
 
@@ -227,6 +236,7 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
       chat.push(...(saved.chat ?? []));
       inbox.push(...(saved.inbox ?? []));
       Object.assign(told, saved.told);
+      work = saved.work ?? 1;
     } catch (e) {
       held = true;
       notice = `The work saved in this browser could not be reopened: ${e.message}. It stays saved until you start a new device.`;
@@ -238,6 +248,7 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
     const f = sources.figure;
     return {
       notice,
+      work,
       device: build.record().device,
       stage: build.stage(),
       review: build.review(),
@@ -255,13 +266,22 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
   return {
     async startOver() {
       build = createStagedBuild(options);
+      work += 1;
       held = false;
       notice = '';
       chat.length = 0;
       inbox.length = 0;
       changed();
     },
-    tools({chat: withChat = false} = {}) {
+    tools({chat: withChat = false, all = false} = {}) {
+      // every tool this session can ever offer, whatever is open now: for a
+      // connection that must declare its tools once (call still refuses, in
+      // words, the ones that are not open). A tool a later stage offers again
+      // is listed once.
+      if (all) {
+        const every = new Map(stages.stages.flatMap(s => s.tools).map(t => [t.name, t]));
+        return [...(withChat ? CHAT_TOOLS : []), ...every.values(), SUBMIT_TOOL];
+      }
       const own = held ? [] : build.tools();
       return [...(withChat ? CHAT_TOOLS : []), ...(own.length ? [...own, SUBMIT_TOOL] : [])];
     },
@@ -274,6 +294,7 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
     },
     next,
     say,
+    note(text) { chat.push({from: 'page', text: String(text)}); changed(); },
     person(text) {
       chat.push({from: 'person', text: String(text)});
       deliver({type: 'message', text: String(text)});
