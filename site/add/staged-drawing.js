@@ -6,8 +6,14 @@
 // THE MODEL IS AN IMAGE, NEVER MARKUP IN THE PAGE. A proposal is a stranger's
 // file (its skins come from a model that read a vendor's documents), so the
 // face the kit drew goes in as an <image> of a blob, where nothing in it runs.
-// Leaving silkscreen out is done on the SVG text before it becomes that blob,
-// in a document of its own that is never rendered.
+// Leaving silkscreen out is the renderer's to do (renderProposal's `without`),
+// so the page draws what the library draws and cuts nothing out of it.
+//
+// AN IMAGE CANNOT BE CLICKED INTO, SO WHAT CAN BE POINTED AT LIES OVER IT. Each
+// opening, legend and part the tools made has a box in the face's millimetres
+// (the kit's build.pointable()), and the drawing lays one clear rectangle over
+// the model for each. They are the page's own nodes: nothing of the proposal's
+// markup is in them. A click on one points at it for the person's next message.
 import {underlayLayer} from './underlay-view.js';
 
 const NS = 'http://www.w3.org/2000/svg';
@@ -17,14 +23,6 @@ const svg = (tag, attrs = {}, kids = []) => {
   n.append(...kids);
   return n;
 };
-
-/** A face's SVG text with its silkscreen left out. The library's renderer
- *  draws chassis silkscreen in one group, data-class="silkscreen". */
-export function withoutSilkscreen(text) {
-  const doc = new DOMParser().parseFromString(text, 'image/svg+xml');
-  for (const g of doc.querySelectorAll('[data-class="silkscreen"]')) g.remove();
-  return new XMLSerializer().serializeToString(doc);
-}
 
 /** {x, y, width, height} of a face's SVG text, from its viewBox: where the
  *  drawing sits in the face's millimetres. null when it has none. */
@@ -48,8 +46,10 @@ function around(boxes, margin = 4) {
  *   underlay   {href, placement} or null: the figure and where it sits (mm)
  *   fade       0 to 1: 0 is the figure alone, 1 the model alone
  *   highlight  {box: {x, y, w, h}, index} or null
+ *   parts      [{kind, id, box: {x, y, w, h}, says, pointed}]: what can be
+ *              pointed at, in drawing order, so a part lies over its opening
  */
-export function stageDrawing({model, underlay, fade = 0.35, highlight = null}) {
+export function stageDrawing({model, underlay, fade = 0.35, highlight = null, parts = []}) {
   const placed = underlay?.placement ? underlay : null;
   if (!model && !placed) return null;
   const boxes = [model?.box, placed?.placement].filter(Boolean);
@@ -69,6 +69,14 @@ export function stageDrawing({model, underlay, fade = 0.35, highlight = null}) {
     const {x, y, w, h} = highlight.box;
     kids.push(svg('g', {class: 'staged-highlight', 'data-action': String(highlight.index)},
                   [svg('rect', {x, y, width: w, height: h})]));
+  }
+  if (model && parts.length) {
+    kids.push(svg('g', {class: 'staged-parts'}, parts.map(p => {
+      const title = document.createElementNS(NS, 'title');
+      title.textContent = p.says;
+      return svg('rect', {class: 'staged-part', 'data-kind': p.kind, 'data-part': p.id, x: p.box.x, y: p.box.y, width: p.box.w, height: p.box.h,
+                          role: 'button', tabindex: '0', 'aria-pressed': String(!!p.pointed), 'aria-label': `Point at ${p.says}`}, [title]);
+    })));
   }
   return svg('svg', {xmlns: NS, viewBox: around(boxes), 'data-frame': 'mm'}, kids);
 }

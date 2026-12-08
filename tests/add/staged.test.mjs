@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createSession, knownDevice} from '../../site/add/staged-session.js';
+import {createSession, knownDevice, libraryPart} from '../../site/add/staged-session.js';
 
 const STAGES = JSON.parse(readFileSync(new URL('../../assets/dist/proposal/stages.json', import.meta.url), 'utf8'));
 const SHEET = 'datasheet.pdf';
@@ -243,7 +243,8 @@ test('the person reopens an approved stage: the agent is told, and the figure ca
   // at the panel review the person sees the figure lies 2 mm too far right
   assert.match((await s.call('underlay_shift', {dx: -2})).refused, /belongs to the sources stage, which is approved and protected/);
   assert.match((await s.call('reopen_stage', {stage: 'sources'})).refused, /no tool named reopen_stage/, 'only the person reopens');
-  assert.deepEqual(s.view().stages.map(x => [x.id, x.state]), [['sources', 'approved'], ['panel', 'review'], ['ears', 'waiting'], ['cutouts', 'waiting']]);
+  assert.deepEqual(s.view().stages.map(x => [x.id, x.state]), [['sources', 'approved'], ['panel', 'review'], ['ears', 'waiting'], ['cutouts', 'waiting'],
+    ['silkscreen', 'waiting'], ['components', 'waiting']]);
   assert.match(s.reopen('ears').refused, /The ears stage is not approved, so there is nothing to reopen/);
   assert.deepEqual(s.reopen('sources'), {ok: true, reopened: 'sources', closed: 'panel', kept: []});
   assert.deepEqual(await s.next({timeoutMs: 5}), {type: 'reopened', stage: 'sources', closed: 'panel', kept: [],
@@ -270,7 +271,7 @@ test('reopening keeps the later stages: their checks run again, and only the one
   await s.call('set_ears', EARS);
   assert.equal((await approve(s)).next, 'cutouts');
   await s.call('add_cutout_row', {prefix: 'p', count: 3, x: 46, y: 12, w: 14.25, h: 10.4, pitch: 14.25});
-  assert.equal((await approve(s)).next, null);
+  assert.equal((await approve(s)).next, 'silkscreen');
 
   assert.deepEqual(s.reopen('panel'), {ok: true, reopened: 'panel', closed: null, kept: ['ears', 'cutouts']});
   assert.match((await s.next({timeoutMs: 5})).say, /The ears and cutouts stages stay approved, and their checks run again when you submit\.$/);
@@ -288,7 +289,7 @@ test('reopening keeps the later stages: their checks run again, and only the one
   assert.deepEqual({...event, returned: event.returned.map(r => [r.stage, r.failures.map(f => f.message)])},
     {type: 'verdict', stage: 'panel', approved: true, next: 'cutouts', returned: [['cutouts', ['front: cutout p3 lies outside the face']]]});
   assert.equal(s.view().chat.at(-1).text, 'Panel stage approved. The cutouts stage comes back to review: its checks now fail.');
-  assert.deepEqual(s.view().stages.map(x => x.state), ['approved', 'approved', 'approved', 'open']);
+  assert.deepEqual(s.view().stages.map(x => x.state), ['approved', 'approved', 'approved', 'open', 'waiting', 'waiting']);
   assert.match((await s.call('set_ears', EARS)).refused, /approved and protected/, 'the ears passed, so they stay protected');
   // a reload returns to the same place: the reopening and what the later stages answered are in the saved record
   await s.saved();
@@ -297,7 +298,7 @@ test('reopening keeps the later stages: their checks run again, and only the one
   // the cutouts are open with what they held, and the agent takes the one off the face away
   lint.problems = [];
   assert.equal((await s.call('remove_cutouts', {ids: ['p3']})).result.count, 2);
-  assert.deepEqual(await approve(s), {type: 'verdict', stage: 'cutouts', approved: true, next: null});
+  assert.deepEqual(await approve(s), {type: 'verdict', stage: 'cutouts', approved: true, next: 'silkscreen'});
 });
 
 test('the action list is the open stage\'s calls, each with words and with what it changed', async () => {
@@ -504,5 +505,133 @@ test('every tool the session can ever offer is listed once, for a connection tha
   const s = await open();
   const names = s.tools({all: true}).map(t => t.name);
   assert.deepEqual(names, [...SOURCE_TOOLS.slice(0, -1), 'set_panel', 'set_ears', 'add_kit', 'remove_kit',
-    'set_cutout', 'add_cutout_row', 'move_cutouts', 'remove_cutouts', 'submit_stage_for_review']);
+    'set_cutout', 'add_cutout_row', 'move_cutouts', 'remove_cutouts', 'no_cutouts',
+    'set_legend', 'add_legend_row', 'set_mark', 'move_legends', 'remove_legends',
+    'check_parts', 'add_candidate', 'set_group', 'place_component', 'fill_cutouts', 'move_components', 'remove_components',
+    'submit_stage_for_review']);
+});
+
+// ---- the silkscreen and the components (Portrayal #1995) ------------------------
+// What the parts check answers the parts list below, as the kit's own check
+// gives it: two cages the library holds and one port whose standard it lacks.
+const PARTS_LIST = 'vendor: Acme\nmodel: SW-48\n- port: sfp | count: 2 | form: single | face: front\n- port: osfp-xd | count: 1 | form: single | face: front\n';
+const line = (n, group, ref, more = {}) => ({n, text: '', kind: 'port', group, ref, marks: [], candidateFor: null, type: null, note: null,
+  standard: null, count: 1, rows: 1, face: 'front', form: 'single', forms: null, choose: null, candidates: [], more: 0, reason: '', ...more});
+const ANSWER = {format: 2, vendor: {name: 'Acme', ns: 'acme', known: false}, model: 'SW-48',
+  lines: [line(3, 'in-library', 'std/sfp@1'),
+    line(4, 'shared-candidate', 'acme/osfp-xd@1', {marks: ['shared candidate', 'new standard needed'], candidateFor: 'osfp-xd', type: 'other'})],
+  counts: {'in-library': 1, 'new-vendor-component': 0, 'shared-candidate': 1, unsure: 0},
+  newVendorComponents: [], sharedCandidates: [{ref: 'acme/osfp-xd@1', for: 'osfp-xd', newStandard: true, lines: [4]}],
+  newStandards: ['osfp-xd'], unknownVendors: ['acme'], unread: []};
+const parts = {parts: async () => ANSWER, component: async ({ref}) => (ref === 'std/sfp@1' ? {ref, size: {w: 14.5, h: 10}} : null)};
+
+// The front face through its cutouts: three openings for ports, approved.
+async function cut(s) {
+  await sourced(s);
+  await s.call('set_panel', PANEL);
+  await approve(s);
+  await s.call('set_ears', EARS);
+  await approve(s);
+  await s.call('add_cutout_row', {prefix: 'p', count: 3, x: 46, y: 12, w: 14.5, h: 10, pitch: 16});
+  assert.equal((await approve(s)).next, 'silkscreen');
+}
+
+test('the action list says what was printed and what was placed, and outlines each on the drawing', async () => {
+  const s = await open({host: host(parts)});
+  await cut(s);
+  await s.call('add_legend_row', {prefix: 'n', owner: 'p', count: 3, x: 53.25, y: 26, pitch: 16, size: 2});
+  await s.call('set_legend', {id: 'model', text: 'SW-48', x: 420, y: 8, for: 'chassis'});
+  await s.call('set_mark', {id: 'leader', path: 'M 0 0 H 15', x: 60, y: 27, for: ['p1', 'p2']});
+  await s.call('move_legends', {ids: ['n1'], dy: 0.5});
+  await s.call('remove_legends', {ids: ['leader']});
+  assert.deepEqual(s.view().actions.map(a => [a.words, a.detail, a.change?.box ?? null]), [
+    ['add_legend_row: n1 to n3, 3 legends for p1 to p3', '3 legends and marks on the front face', {x: 52.65, y: 24.56, w: 33.2, h: 1.64}],
+    ['set_legend: model, "SW-48", for the whole unit', '4 legends and marks on the front face', {x: 416.7, y: 6.416, w: 6.6, h: 1.804}],
+    ['set_mark: leader, a line or symbol for p1 and p2', '5 legends and marks on the front face', null],
+    ['move_legends: n1 moved 0 mm right, 0.5 mm down', '5 legends and marks on the front face', {x: 52.65, y: 25.06, w: 1.2, h: 1.64}],
+    ['remove_legends: leader', '4 legends and marks on the front face', null],
+  ]);
+  assert.equal((await approve(s)).next, 'components');
+
+  await s.call('check_parts', {list: PARTS_LIST});
+  await s.call('set_group', {id: 'sfp-plus', term: 'Port', role: 'traffic', attrs: {media: 'sfp-plus', speed: '10g'}});
+  await s.call('fill_cutouts', {ids: ['p1', 'p2'], ref: 'std/sfp@1', group: 'sfp-plus'});
+  await s.call('place_component', {id: 'p3', ref: 'acme/osfp-xd@1', x: 78, y: 12});
+  await s.call('add_candidate', {ref: 'acme/osfp-xd@1', contract: 'format: 1\n', skin: '<svg xmlns="http://www.w3.org/2000/svg"/>'});
+  await s.call('move_components', {ids: ['p3'], dx: 0.1});
+  await s.call('remove_components', {ids: ['p3']});
+  assert.deepEqual(s.view().actions.map(a => [a.words, a.detail, a.change?.box ?? null]), [
+    ['check_parts: 2 lines: 1 in the library, 1 shared candidate', 'Shared candidate acme/osfp-xd@1, in place of osfp-xd (shared candidate, new standard needed)', null],
+    ['set_group: sfp-plus, Port, traffic, numbered from 1', '', null],
+    ['fill_cutouts: std/sfp@1 in p1 and p2', '2 parts on the front face', {x: 46, y: 12, w: 30.5, h: 10}],
+    ['place_component: p3, acme/osfp-xd@1 at 78, 12', '3 parts on the front face', {x: 78, y: 12, w: 14.5, h: 10}],
+    ['add_candidate: acme/osfp-xd@1, in place of osfp-xd', 'shared candidate, new standard needed', null],
+    // nobody can say the candidate's size, so it is outlined by the opening it is in
+    ['move_components: p3 moved 0.1 mm right, 0 mm down', '3 parts on the front face', {x: 78, y: 12, w: 14.5, h: 10}],
+    ['remove_components: p3', '2 parts on the front face', null],
+  ]);
+  // the candidate's two files are part of what the page draws and checks
+  assert.deepEqual(s.view().files.map(f => f.box), ['device', 'component', 'skin']);
+});
+
+test('the person clicks a part to point at it, and their next message names it for the agent', async () => {
+  const store = memory();
+  const s = await open({host: host(parts), store});
+  await cut(s);
+  // what can be clicked is what the tools made, each with its box in the face's millimetres
+  assert.deepEqual(s.view().pointable.map(x => [x.kind, x.id]), [['cutout', 'p1'], ['cutout', 'p2'], ['cutout', 'p3']]);
+  assert.deepEqual(s.view().pointable[2].box, {x: 78, y: 12, w: 14.5, h: 10});
+  assert.deepEqual(s.view().pointed, []);
+  assert.deepEqual(s.point('cutout', 'p3'), {ok: true, pointed: true});
+  assert.deepEqual(s.point('cutout', 'p1'), {ok: true, pointed: true});
+  assert.deepEqual(s.point('cutout', 'p1'), {ok: true, pointed: false}, 'a second click takes it back');
+  assert.match(s.point('cutout', 'p9').refused, /There is no cutout p9 on the drawing/);
+  assert.deepEqual(s.view().pointed, [{kind: 'cutout', id: 'p3', says: 'the opening p3, 14.5 x 10 mm at 78, 12'}]);
+  // it survives a reload, like the rest of the work
+  await s.saved();
+  assert.deepEqual((await open({store, host: {}})).view().pointed, s.view().pointed);
+
+  s.person('this one is about 2 mm too far right');
+  assert.deepEqual(await s.next({timeoutMs: 5}), {type: 'message', text: 'this one is about 2 mm too far right',
+    pointed: [{kind: 'cutout', id: 'p3', says: 'the opening p3, 14.5 x 10 mm at 78, 12'}]});
+  // the chat shows what they pointed at, and the pointing is used up
+  assert.deepEqual(s.view().chat.at(-1), {from: 'person', text: 'this one is about 2 mm too far right', pointed: ['the opening p3, 14.5 x 10 mm at 78, 12']});
+  assert.deepEqual(s.view().pointed, []);
+  s.person('thanks');
+  assert.deepEqual(await s.next({timeoutMs: 5}), {type: 'message', text: 'thanks'});
+
+  // a thing that is gone is not pointed at any more
+  s.point('cutout', 'p2');
+  s.reopen('cutouts');
+  assert.equal((await s.call('remove_cutouts', {ids: ['p2']})).ok, true);
+  assert.deepEqual(s.view().pointed, []);
+});
+
+test('the person is told once that a shared candidate may be redrawn after they submit', async () => {
+  const store = memory();
+  const s = await open({host: host(parts), store});
+  await cut(s);
+  await approve(s);                 // nothing is printed on this face
+  assert.deepEqual(s.view().candidates, []);
+  assert.equal(s.view().told.candidate, false);
+  await s.call('check_parts', {list: PARTS_LIST});
+  assert.deepEqual(s.view().candidates, [{ref: 'acme/osfp-xd@1', for: 'osfp-xd', newStandard: true,
+    marks: ['shared candidate', 'new standard needed'], built: false}]);
+  s.tell('candidate');
+  assert.equal(s.view().told.candidate, true);
+  // told once: it is kept across a reload, and for the next device too
+  await s.saved();
+  assert.equal((await open({store, host: {}})).view().told.candidate, true);
+  await s.startOver();
+  assert.equal(s.view().told.candidate, true);
+});
+
+test('a library part\'s size is read from the published index, by its exact ref', () => {
+  const components = [{ns: 'std', name: 'sfp', major: 'v1', size: {w: 14.5, h: 10, d: 41}}, {ns: 'std', name: 'sfp', major: 'v2', size: {w: 14.25, h: 10}},
+    {ns: 'std', name: 'label', major: 'v1'}];
+  assert.deepEqual(libraryPart(components, 'std/sfp@1'), {ref: 'std/sfp@1', size: {w: 14.5, h: 10}});
+  assert.deepEqual(libraryPart(components, 'std/sfp@2'), {ref: 'std/sfp@2', size: {w: 14.25, h: 10}});
+  // a part of the proposal's own, and one with no size, are not the library's to answer
+  assert.equal(libraryPart(components, 'acme/osfp-xd@1'), null);
+  assert.equal(libraryPart(components, 'std/label@1'), null);
 });

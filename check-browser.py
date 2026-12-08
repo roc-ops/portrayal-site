@@ -4607,7 +4607,7 @@ def check_add_staged_relay(page, base):
     if "Waiting for your AI to start" not in says():
         bad.append(f"relay: with a relay and no AI yet the page says {says()!r}")
     # The relay is given every tool at once; the page refuses what is not open.
-    if not until(lambda: relay["tools"] is not None) or relay["tools"][:4] != TOOLS or relay["tools"][-2:] != ["remove_cutouts", "submit_stage_for_review"] or "set_panel" not in relay["tools"] \
+    if not until(lambda: relay["tools"] is not None) or relay["tools"][:4] != TOOLS or relay["tools"][-2:] != ["remove_components", "submit_stage_for_review"] or "set_panel" not in relay["tools"] \
             or len(set(relay["tools"])) != len(relay["tools"]) or "underlay_measure" not in relay["tools"]:
         bad.append(f"relay: the relay is given {relay['tools']}")
     given = relay["tools"]
@@ -4761,7 +4761,33 @@ def datasheet_pdf():
     return out
 
 
-@extra("add-staged.html builds the sources, panel, ears and cutouts stages with a stand-in agent: the documents read in the tab, the provider notice once, the facts with their pages, the stop and the notice, the figure chosen and aligned by tools, the chat both ways, the drawing after each call, fade and flip, the action list, the stage reviews, the same stage and review after a reload, each opening as it is added with overlap and edge checks, and an approved stage reopened with only the failing later stage coming back")
+# A shared candidate's two files, as an agent hands them in: a cage for a port
+# whose standard the registry does not hold, made up for this check.
+STAGED_CANDIDATE_CONTRACT = """format: 1
+kind: component
+name: osfp-xd
+version: 1.0.0
+class: port
+profile: networking
+description: >-
+  A made-up OSFP-XD cage cutout, for the staged page's check: a dark opening
+  with a collar round it.
+size: {w: 14.5, h: 10.0}
+size-confidence: {w: estimated, h: estimated}
+provenance:
+  size: estimated - a check's fixture; no document states it
+elements:
+  opening: {at: [0.0, 0.0], size: [14.5, 10.0], class: cutout}
+skins: [default]
+"""
+STAGED_CANDIDATE_SKIN = """<svg xmlns="http://www.w3.org/2000/svg" width="14.5mm" height="10mm" viewBox="0 0 14.5 10">
+  <rect id="opening" x="0" y="0" width="14.5" height="10" rx="0.3" fill="#17191c"/>
+  <path id="collar" fill-rule="evenodd" fill="#8a4fd0" d="M 0.05 0.05 h 14.4 v 9.9 h -14.4 z M 0.75 0.75 h 13 v 8.5 h -13 z"/>
+</svg>
+"""
+
+
+@extra("add-staged.html builds the sources, panel, ears, cutouts, silkscreen and components stages with a stand-in agent: the documents read in the tab, the provider notice once, the facts with their pages, the stop and the notice, the figure chosen and aligned by tools, the chat both ways, the drawing after each call, fade and flip, the action list, the stage reviews, the same stage and review after a reload, each opening as it is added with overlap and edge checks, a click on a part naming it in the next message, silkscreen left out by the renderer, library parts and a shared candidate placed through the parts check with the notice once, each review's table, and an approved stage reopened with only the failing later stages coming back")
 def check_add_staged(page, base):
     bad = []
     page.on("pageerror", lambda e: bad.append(f"staged: uncaught {e}"))
@@ -4986,12 +5012,7 @@ def check_add_staged(page, base):
     page.wait_for_selector("#stagedDrawing[data-silkscreen='off']", timeout=READY_MS)
     if page.get_attribute("#stagedDrawing image.staged-model", "href") == before:
         bad.append("staged: with silkscreen off the model was not drawn again")
-    left = page.evaluate("""async () => { const {withoutSilkscreen} = await import('/site/add/staged-drawing.js');
-        const out = withoutSilkscreen('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 5"><rect id="plate" width="10" height="5"/>'
-          + '<g id="--silkscreen" data-class="silkscreen"><text>CONSOLE</text></g></svg>');
-        return [out.includes('CONSOLE'), out.includes('plate')]; }""")
-    if left != [False, True]:
-        bad.append(f"staged: leaving silkscreen out keeps [legend, plate] = {left}, not [False, True]")
+    # (what leaving it out removes is checked at the silkscreen stage below, where there is printing to leave out)
     page.check("#stagedSilk")
     page.wait_for_selector("#stagedDrawing[data-silkscreen='on']", timeout=READY_MS)
 
@@ -5091,7 +5112,8 @@ def check_add_staged(page, base):
     approve = lambda: (page.wait_for_selector("#stagedReview:not([hidden])", timeout=READY_MS), page.click("#stagedApprove"), hears())[2]
     if tools() != ["set_ears", "add_kit", "remove_kit", "submit_stage_for_review"]:
         bad.append(f"staged: the ears stage's tools are {tools()}")
-    if stages() != [["sources", "approved"], ["panel", "approved"], ["ears", "open"], ["cutouts", "waiting"]]:
+    if stages() != [["sources", "approved"], ["panel", "approved"], ["ears", "open"], ["cutouts", "waiting"],
+                    ["silkscreen", "waiting"], ["components", "waiting"]]:
         bad.append(f"staged: the stage list reads {stages()}")
     got = agent("submit_stage_for_review")
     if got.get("result", {}).get("review") != "not open" or "built into the face or separate" not in str(got["result"].get("failures")):
@@ -5119,9 +5141,12 @@ def check_add_staged(page, base):
     page.wait_for_selector("#stagedStage[data-stage='cutouts'][data-state='open']", timeout=READY_MS)
     href = lambda: page.get_attribute("#stagedDrawing image.staged-model", "href")
     at, was = actions(), href()
-    row = {"prefix": "p", "count": 4, "x": 40, "y": 30, "w": 14, "h": 10, "pitch": 20}
+    if agent("submit_stage_for_review").get("result", {}).get("review") != "not open":
+        bad.append("staged: the cutouts stage went to review with no opening and nothing said about it")
+    row = {"prefix": "p", "count": 4, "x": 40, "y": 30, "w": 14.5, "h": 10, "pitch": 20}
     got = agent("add_cutout_row", row)
-    if (got.get("result") or {}).get("box") != {"x": 40, "y": 30, "w": 74, "h": 10} or got["result"].get("count") != 4:
+    at = actions() - 1
+    if (got.get("result") or {}).get("box") != {"x": 40, "y": 30, "w": 74.5, "h": 10} or got["result"].get("count") != 4:
         return bad + [f"staged: the row of openings was not added: {got}"]
     drawn(at + 1)
     if href() == was or not page.query_selector("#stagedDrawing .source-underlay image"):
@@ -5133,7 +5158,7 @@ def check_add_staged(page, base):
     if cut != 4:
         bad.append(f"staged: the library's drawing of the proposal shows {cut} of the 4 openings")
     page.click(f"#stagedActions button[data-index='{at}']")
-    if outline() != [40, 30, 74, 10]:
+    if outline() != [40, 30, 74.5, 10]:
         bad.append(f"staged: clicking the row outlines {outline()}, not the box of its four openings")
     was = href()
     agent("set_cutout", {"id": "console", "x": 46, "y": 32, "w": 12, "h": 12})          # over p1, and
@@ -5152,6 +5177,14 @@ def check_add_staged(page, base):
     page.wait_for_selector("#stagedReview[data-stage='cutouts']:not([hidden])", timeout=READY_MS)
     if "Every opening" not in page.text_content("#stagedReviewShows"):
         bad.append(f"staged: the cutouts review does not say what it shows: {page.text_content('#stagedReviewShows')!r}")
+    # THE REVIEW SHOWS THE STAGE'S TABLE, not only words (Portrayal #1995): every opening by name, place and size
+    table = lambda shows: page.evaluate("""id => [...document.querySelectorAll(`#stagedReviewShows li[data-shows="${id}"] table.staged-shown tr`)]
+        .map(tr => [...tr.children].map(c => c.textContent))""", shows)
+    page.wait_for_selector("#stagedReviewShows[data-shown]", timeout=READY_MS)
+    if table("cutouts-count")[:2] != [["Openings", "5"], ["p1", "rect, 14.5 x 10 mm, at 40, 30 mm"]] or ["console", "rect, 12 x 12 mm, at 146, 32 mm"] not in table("cutouts-count"):
+        bad.append(f"staged: the cutouts review's table reads {table('cutouts-count')}")
+    if page.query_selector("#stagedReview svg"):
+        bad.append("staged: the review box holds a drawing of the proposal as markup")
 
     # 12. AN APPROVED STAGE CAN BE REOPENED, BY THE PERSON. Looking at the
     # openings over the figure, the person sees the figure itself lies 2 mm too
@@ -5167,7 +5200,7 @@ def check_add_staged(page, base):
     if {k: got.get(k) for k in ("type", "stage", "closed", "kept")} != {"type": "reopened", "stage": "sources", "closed": "cutouts", "kept": ["panel", "ears"]}:
         bad.append(f"staged: the reopening reached the agent as {got}")
     page.wait_for_selector("#stagedStage[data-stage='sources'][data-state='open']", timeout=READY_MS)
-    if review() or stages() != [["sources", "open"], ["panel", "approved"], ["ears", "approved"], ["cutouts", "waiting"]]:
+    if review() or stages()[:4] != [["sources", "open"], ["panel", "approved"], ["ears", "approved"], ["cutouts", "waiting"]]:
         bad.append(f"staged: after the reopening the review is still up, or the stage list reads {stages()}")
     got = agent("underlay_shift", {"dx": -2})
     if not got.get("ok"):
@@ -5192,38 +5225,192 @@ def check_add_staged(page, base):
     if agent("submit_stage_for_review").get("result", {}).get("review") != "open":
         return bad + ["staged: the cutouts did not go back to review after the sources were approved again"]
     got = approve()
-    if got != {"type": "verdict", "stage": "cutouts", "approved": True, "next": None}:
+    if got != {"type": "verdict", "stage": "cutouts", "approved": True, "next": "silkscreen"}:
         bad.append(f"staged: the approval of the cutouts reached the agent as {got}")
+
+    # 13. THE SILKSCREEN (Portrayal #1995), AND POINTING AT A PART. The model is
+    # an image, so each thing the tools made has a clear hit area over it. The
+    # person clicks one to say "this one", and their next message names it.
+    page.wait_for_selector("#stagedStage[data-stage='silkscreen'][data-state='open']", timeout=READY_MS)
+    drawn(actions())
+    hit = lambda kind, part: f"#stagedDrawing .staged-part[data-kind='{kind}'][data-part='{part}']"
+    pointed = lambda: page.evaluate("() => [...document.querySelectorAll('#stagedPointed li')].map(n => [n.dataset.kind, n.dataset.part])")
+    areas = page.evaluate("() => [...document.querySelectorAll('#stagedDrawing .staged-part')].map(n => [n.dataset.kind, n.dataset.part])")
+    if areas != [["cutout", "p1"], ["cutout", "p2"], ["cutout", "p3"], ["cutout", "p4"], ["cutout", "console"]] or not page.is_visible("#stagedPointHint"):
+        bad.append(f"staged: what can be pointed at on the drawing is {areas}, or the page does not say a click points")
+    over = page.evaluate("""() => { const r = document.querySelector("#stagedDrawing .staged-part[data-part='p2']"); const b = r.getBBox();
+        const i = document.querySelector('#stagedDrawing image.staged-model'); return [b.x, b.y, b.width, b.height, r.compareDocumentPosition(i) & 2]; }""")
+    if over != [60, 30, 14.5, 10, 2]:
+        bad.append(f"staged: the hit area of p2 is {over[:4]}, or it does not lie over the model's image")
+    page.click(hit("cutout", "p2"))
+    page.wait_for_selector("#stagedPointed[data-count='1']", timeout=READY_MS)
+    if pointed() != [["cutout", "p2"]] or page.get_attribute(hit("cutout", "p2"), "aria-pressed") != "true":
+        bad.append(f"staged: after a click on p2 the page says it points at {pointed()}")
+    page.focus(hit("cutout", "p3"))
+    page.keyboard.press("Enter")                            # the keyboard points too
+    page.wait_for_selector("#stagedPointed[data-count='2']", timeout=READY_MS)
+    page.click(hit("cutout", "p3"))                         # and a second click takes it back
+    page.wait_for_selector("#stagedPointed[data-count='1']", timeout=READY_MS)
+    page.fill("#stagedSay", "This one is about 1 mm too low.")
+    page.click("#stagedSend")
+    got = hears()
+    if got != {"type": "message", "text": "This one is about 1 mm too low.",
+               "pointed": [{"kind": "cutout", "id": "p2", "says": "the opening p2, 14.5 x 10 mm at 60, 30"}]}:
+        bad.append(f"staged: a message with a part pointed at reached the agent as {got}")
+    if pointed() or "Pointing at the opening p2" not in chat()[-1][1] or page.get_attribute(hit("cutout", "p2"), "aria-pressed") != "false":
+        bad.append(f"staged: after the message the pointing is not used up, or the chat does not show it: {pointed()} {chat()[-1]}")
+
+    if tools()[:5] != ["set_legend", "add_legend_row", "set_mark", "move_legends", "remove_legends"]:
+        bad.append(f"staged: the silkscreen stage's tools are {tools()}")
+    at = actions()
+    got = agent("add_legend_row", {"prefix": "n", "owner": "p", "count": 4, "x": 47.25, "y": 46, "pitch": 20, "size": 2})
+    if (got.get("result") or {}).get("ids") != ["n1", "n2", "n3", "n4"]:
+        return bad + [f"staged: the row of legends was not printed: {got}"]
+    agent("set_legend", {"id": "stray", "text": "9", "x": 47, "y": 36, "for": "p1"})          # inside the opening p1
+    agent("set_legend", {"id": "lost", "text": "AUX", "x": 300, "y": 46, "for": "aux"})       # for an opening there is not
+    got = agent("submit_stage_for_review")
+    found = sorted({(f.get("check"), f.get("rule")) for f in got.get("result", {}).get("failures", [])})
+    if got.get("result", {}).get("review") != "not open" or found != [("silkscreen-on-metal", "L39"), ("silkscreen-owned", None)]:
+        bad.append(f"staged: a legend on an opening and one for no opening were not both refused: {found}")
+    agent("remove_legends", {"ids": ["stray", "lost"]})
+    drawn(at + 5)
+    page.click(f"#stagedActions button[data-index='{at}']")
+    if outline() != [46.65, 44.56, 61.2, 1.64]:
+        bad.append(f"staged: clicking the row of legends outlines {outline()}, not the ink of its four numbers")
+    # LEAVING SILKSCREEN OUT IS THE RENDERER'S (Portrayal #1995): the kit draws the bare panel in this browser,
+    # through its worker, and the page shows that drawing. Nothing is cut out of a drawing on the page.
+    bare = page.evaluate("""async () => { const v = window.addStaged.session.view();
+        const {renderProposal} = await import('/site/add/kit.js');
+        const mark = 'data-class="silkscreen"';
+        const [full, without] = [await renderProposal(v.files), await renderProposal(v.files, {without: ['silkscreen']})];
+        const drawing = await import('/site/add/staged-drawing.js');
+        return [full.faces.front.includes(mark), without.faces.front.includes(mark), without.faces.front.includes('id="cutout:p1"') || without.faces.front.includes('p1'),
+                'withoutSilkscreen' in drawing]; }""")
+    if bare != [True, False, True, False]:
+        bad.append(f"staged: [printing drawn, printing drawn when left out, openings kept, page still strips] = {bare}")
+    ink = lambda: page.evaluate("""async () => { const i = document.querySelector('#stagedDrawing image.staged-model');
+        const img = new Image(); img.src = i.getAttribute('href'); await img.decode();
+        const c = document.createElement('canvas'); c.width = 1760; c.height = 384; const g = c.getContext('2d');
+        g.drawImage(img, 0, 0, c.width, c.height);
+        // the strip under the openings, where the four numbers are printed (y 44 to 47 mm of a face drawn from -16)
+        const d = g.getImageData(160, 240, 320, 16).data; let n = 0;
+        for (let k = 0; k < d.length; k += 4) if (d[k] > 150 && d[k + 1] > 150 && d[k + 2] > 150) n++;
+        return n; }""")
+    with_ink = ink()
+    was = href()
+    page.uncheck("#stagedSilk")
+    page.wait_for_selector("#stagedDrawing[data-silkscreen='off']", timeout=READY_MS)
+    without_ink = ink()
+    page.check("#stagedSilk")
+    page.wait_for_selector("#stagedDrawing[data-silkscreen='on']", timeout=READY_MS)
+    if href() == was or with_ink == 0 or without_ink != 0:
+        bad.append(f"staged: light pixels where the port numbers are printed: {with_ink} with silkscreen, {without_ink} with it left out")
+    if agent("submit_stage_for_review").get("result", {}).get("review") != "open":
+        return bad + ["staged: the silkscreen did not open its review once every legend was beside its opening"]
+    page.wait_for_selector("#stagedReview[data-stage='silkscreen']:not([hidden])", timeout=READY_MS)
+    page.wait_for_selector("#stagedReviewShows[data-shown]", timeout=READY_MS)
+    if table("legends-list")[:2] != [["Legends and marks", "4"], ["n1", '"1", 2 mm type, at 47.25, 46 mm, for p1']]:
+        bad.append(f"staged: the silkscreen review's table reads {table('legends-list')}")
+    got = approve()
+    if got != {"type": "verdict", "stage": "silkscreen", "approved": True, "next": "components"}:
+        bad.append(f"staged: the approval of the silkscreen reached the agent as {got}")
+
+    # 14. THE COMPONENTS (Portrayal #1995). Library parts go into the openings
+    # through the parts check; a port whose standard the library lacks is a
+    # shared candidate, built here and marked, and the person is told once
+    # that it may be redrawn. An opening left empty holds the stage back.
+    page.wait_for_selector("#stagedStage[data-stage='components'][data-state='open']", timeout=READY_MS)
+    if "parts check has not run" not in agent("fill_cutouts", {"ids": ["p1"], "ref": "std/sfp@1"}).get("refused", ""):
+        bad.append("staged: a part was placed before the parts check ran")
+    if page.is_visible("#stagedCandidate"):
+        bad.append("staged: the shared-candidate notice is up before there is a candidate")
+    got = agent("check_parts", {"list": "vendor: Acme\nmodel: SW-48\n- port: sfp | count: 3 | form: single | face: front\n"
+                                        "- port: osfp-xd | count: 2 | form: single | face: front\n"}).get("result") or {}
+    if [(l.get("group"), l.get("ref")) for l in got.get("lines", [])] != [("in-library", "std/sfp@1"), ("shared-candidate", "acme/osfp-xd@1")]:
+        return bad + [f"staged: the parts check on the page answers {[(l.get('group'), l.get('ref')) for l in got.get('lines', [])]}"]
+    page.wait_for_selector("#stagedCandidate:not([hidden])", timeout=READY_MS)
+    if "redraw it after you submit" not in page.text_content("#stagedCandidate") or "acme/osfp-xd@1, in place of osfp-xd" not in page.text_content("#stagedCandidateList"):
+        bad.append(f"staged: the person is not told a shared candidate may be redrawn: {page.text_content('#stagedCandidate')!r}")
+    page.click("#stagedCandidateOk")
+    page.wait_for_selector("#stagedCandidate[data-told='true']", state="attached", timeout=READY_MS)
+    if page.is_visible("#stagedCandidate"):
+        bad.append("staged: the shared-candidate notice stays up after OK")
+    agent("set_group", {"id": "sfp-plus", "term": "Port", "role": "traffic", "attrs": {"media": "sfp-plus", "speed": "10g"}})
+    at = actions()
+    got = agent("fill_cutouts", {"ids": ["p1", "p2", "p3"], "ref": "std/sfp@1", "group": "sfp-plus"})
+    if (got.get("result") or {}).get("box") != {"x": 40, "y": 30, "w": 54.5, "h": 10}:
+        return bad + [f"staged: three cages were not centred in their openings from the library's own size: {got}"]
+    drawn(at + 1)
+    got = agent("submit_stage_for_review")
+    found = sorted({(f.get("check"), f.get("rule")) for f in got.get("result", {}).get("failures", [])})
+    said = " ".join(f.get("message", "") for f in got.get("result", {}).get("failures", []))
+    if got.get("result", {}).get("review") != "not open" or ("components-in-cutouts", "L39") not in found or "cutout p4 has nothing in it" not in said:
+        bad.append(f"staged: openings left with nothing in them did not hold the components back: {found}")
+    agent("place_component", {"id": "p4", "ref": "acme/osfp-xd@1", "x": 100, "y": 30})
+    agent("place_component", {"id": "console", "ref": "acme/osfp-xd@1", "x": 144.75, "y": 33})
+    got = agent("submit_stage_for_review")
+    if "components-parts-checked" not in [f.get("check") for f in got.get("result", {}).get("failures", [])]:
+        bad.append(f"staged: a shared candidate with no contract and skin went to review: {got.get('result', {}).get('failures')}")
+    got = agent("add_candidate", {"ref": "acme/osfp-xd@1", "contract": STAGED_CANDIDATE_CONTRACT, "skin": STAGED_CANDIDATE_SKIN})
+    if (got.get("result") or {}).get("marks") != ["shared candidate", "new standard needed"]:
+        bad.append(f"staged: the candidate's files were not taken with its marks: {got}")
+    drawn(actions())
+    areas = page.evaluate("() => [...document.querySelectorAll('#stagedDrawing .staged-part')].map(n => n.dataset.kind)")
+    if areas.count("component") != 5 or areas.index("component") < len(areas) - 5:
+        bad.append(f"staged: the parts are not the last, topmost hit areas: {areas}")
+    page.click(hit("component", "p1"))
+    page.wait_for_selector("#stagedPointed[data-count='1']", timeout=READY_MS)
+    if "the part p1, std/sfp@1, at 40, 30" not in page.text_content("#stagedPointed"):
+        bad.append(f"staged: a click on a placed part points at {page.text_content('#stagedPointed')!r}")
+    page.click("#stagedPointed button")
+    got = agent("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "open":
+        return bad + [f"staged: the components did not open their review; an opening backed by no standard is allowed on a part marked for one: {got.get('result', {}).get('failures')}"]
+    page.wait_for_selector("#stagedReview[data-stage='components']:not([hidden])", timeout=READY_MS)
+    page.wait_for_selector("#stagedReviewShows[data-shown]", timeout=READY_MS)
+    rows = table("components-list")
+    if rows[:2] != [["Parts", "5"], ["Group sfp-plus", "Port, traffic, numbered from 1"]] \
+            or ["Shared candidate", "acme/osfp-xd@1, in place of osfp-xd: shared candidate, new standard needed"] not in rows:
+        bad.append(f"staged: the components review's table reads {rows}")
+    told = page.text_content("#stagedReviewNotices [data-notice='shared-candidate']") or ""
+    if "may be redrawn after the proposal is submitted" not in told or "your choice to carry on" in told:
+        bad.append(f"staged: the components review says of the shared candidate: {told!r}")
+    got = approve()
+    if got != {"type": "verdict", "stage": "components", "approved": True, "next": None}:
+        bad.append(f"staged: the approval of the components reached the agent as {got}")
     page.wait_for_selector("#stagedStage[data-state='done']", timeout=READY_MS)
 
-    # 13. ONLY A LATER STAGE THAT NOW FAILS COMES BACK. The person reopens the
-    # panel and has it made 100 mm wide. The ears still pass; the openings no
-    # longer fit on the face, so the review says the cutouts will come back,
-    # and after the approval they are the one open stage, with what they held.
+    # 15. ONLY A LATER STAGE THAT NOW FAILS COMES BACK. The person reopens the
+    # panel and has it made 100 mm wide. The ears and the silkscreen still
+    # pass; the openings and their parts no longer fit on the face, so the
+    # review says those two will come back, and after the approval the cutouts
+    # are the open stage, with what they held.
     page.click("#stagedStages [data-reopen='panel']")
     got = hears()
-    if got.get("kept") != ["ears", "cutouts"]:
+    if got.get("kept") != ["ears", "cutouts", "silkscreen", "components"]:
         bad.append(f"staged: reopening the panel reached the agent as {got}")
     agent("set_panel", {**panel, "width": 100})
     got = agent("submit_stage_for_review").get("result", {})
-    if got.get("review") != "open" or [(x["stage"], x["passed"]) for x in got.get("later", [])] != [("ears", True), ("cutouts", False)]:
+    want = [("ears", True), ("cutouts", False), ("silkscreen", True), ("components", False)]
+    if got.get("review") != "open" or [(x["stage"], x["passed"]) for x in got.get("later", [])] != want:
         return bad + [f"staged: the reopened panel's submission answers {got}"]
     page.wait_for_selector("#stagedReview[data-stage='panel']:not([hidden])", timeout=READY_MS)
-    if later() != [["ears", "true"], ["cutouts", "false"]] or "comes back to review" not in page.text_content("#stagedReviewLaterSays"):
-        bad.append(f"staged: the review does not say the cutouts will come back: {later()} {page.text_content('#stagedReviewLaterSays')!r}")
+    if later() != [[a, str(b).lower()] for a, b in want] or "back to review" not in page.text_content("#stagedReviewLaterSays"):
+        bad.append(f"staged: the review does not say which stages will come back: {later()} {page.text_content('#stagedReviewLaterSays')!r}")
     got = approve()
     back = [r.get("stage") for r in got.get("returned", [])]
-    if (got.get("stage"), got.get("next"), back) != ("panel", "cutouts", ["cutouts"]) or not got["returned"][0].get("failures"):
-        bad.append(f"staged: the approval that sends the cutouts back reached the agent as {got}")
+    if (got.get("stage"), got.get("next"), back) != ("panel", "cutouts", ["cutouts", "components"]) or not got["returned"][0].get("failures"):
+        bad.append(f"staged: the approval that sends the cutouts and the components back reached the agent as {got}")
     page.wait_for_selector("#stagedStage[data-stage='cutouts'][data-state='open']", timeout=READY_MS)
-    if stages() != [["sources", "approved"], ["panel", "approved"], ["ears", "approved"], ["cutouts", "open"]]:
+    if stages() != [["sources", "approved"], ["panel", "approved"], ["ears", "approved"], ["cutouts", "open"],
+                    ["silkscreen", "approved"], ["components", "waiting"]]:
         bad.append(f"staged: after the approval the stage list reads {stages()}")
     if "approved and protected" not in agent("set_ears", {"ears": "none", "source": "x"}).get("refused", ""):
         bad.append("staged: the ears stage passed its checks again and was opened all the same")
     if page.evaluate("() => window.addStaged.session.view().files[0].text.includes('id: p4')") is not True:
         bad.append("staged: the cutouts that came back to review lost what they held")
 
-    # 14. ANOTHER DEVICE can be started, and only then is the saved work
+    # 16. ANOTHER DEVICE can be started, and only then is the saved work
     # replaced: the first click says what the second will do.
     page.click("#stagedNew")
     if "replaces" not in page.text_content("#stagedNew"):

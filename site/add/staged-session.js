@@ -22,7 +22,7 @@
 //                         picture.
 //   await s.next({timeoutMs})
 //                         the next thing from the person, or null when the
-//                         time runs out: {type: 'message', text}, or
+//                         time runs out: {type: 'message', text, pointed?}, or
 //                         {type: 'verdict', stage, approved: true, next} or
 //                         {type: 'verdict', stage, approved: false, notes}, or
 //                         {type: 'reopened', stage, closed, kept, say}
@@ -41,7 +41,8 @@
 // FOR THE PAGE
 //   s.on(fn)              fn(view) after every change; returns the unsubscribe
 //   s.view()              {notice, work, device, stage, stages, review, actions, files,
-//                         sources, underlay, told, chat}. `work` is a number
+//                         sources, candidates, pointable, pointed, underlay,
+//                         told, chat}. `work` is a number
 //                         that changes only when the person starts over: a
 //                         connection keeps one conversation per work. `device`
 //                         is not that: it goes from null to a name in the
@@ -55,7 +56,16 @@
 //                         what the page tells the person before anything is
 //                         drawn (the library holds the device; it is a modular
 //                         chassis).
-//   s.person(text)        what the person typed in the chat box
+//   s.person(text)        what the person typed in the chat box. It carries what
+//                         they pointed at: the event gains `pointed`,
+//                         [{kind, id, says}], where `says` names the thing as
+//                         the tools made it ("the opening p3, 14.5 x 10 mm at
+//                         78, 12")
+//   s.point(kind, id)     the person clicked a thing on the drawing: it is
+//                         pointed at until their next message, or until they
+//                         click it again. view().pointable is what can be
+//                         clicked, [{kind, id, face, box, says}] with `box` in
+//                         the face's millimetres, and view().pointed what is
 //   s.verdict({approved: true}) or s.verdict({notes})
 //                         the person's answer to the open review; the kit's
 //                         answer comes back, and the agent is given the verdict
@@ -69,6 +79,9 @@
 //                         then has `returned: [{stage, failures}]`.
 //   s.tell('provider')    the person has read that the pages their AI reads
 //                         are sent to their model provider
+//   s.tell('candidate')   the person has read that a shared candidate may be
+//                         redrawn after they submit. view().candidates is the
+//                         kit's list, [{ref, for, newStandard, marks, built}]
 //   await s.startOver()   a new work, on the first stage
 //
 // THE HOST is what the page answers the kit's tools (createStagedBuild's
@@ -127,7 +140,8 @@ const CHAT_TOOLS = [
   {
     name: 'wait_for_person',
     description: 'Wait for the next thing from the person on the page: a message they typed, or their verdict on a '
-      + 'stage review. If nothing has come yet the answer says so: call it again straight away. The person reads only '
+      + 'stage review. A message may carry `pointed`: what the person clicked on the drawing to say "this one". If nothing '
+      + 'has come yet the answer says so: call it again straight away. The person reads only '
       + 'the page, never your own chat.',
     inputSchema: {type: 'object', additionalProperties: false, properties: {}},
   },
@@ -154,10 +168,20 @@ export function knownDevice(devices, {vendor, name, manufacturer, model}) {
   return d ? {ref: `${d.ns}/${d.name}`} : null;
 }
 
+/** A library part as the kit's `component` host answers it, {ref, size: {w, h}},
+ *  or null. `components` is the build's components.json list. The index does
+ *  not say which opening a part composes, so a part that composes one off its
+ *  centre is centred by its footprint here, and lint's L39 then says by how
+ *  much to move it. */
+export function libraryPart(components, ref) {
+  const c = components.find(x => `${x.ns}/${x.name}@${String(x.major).replace(/^v/, '')}` === ref);
+  return c?.size?.w !== undefined && c.size.h !== undefined ? {ref, size: {w: c.size.w, h: c.size.h}} : null;
+}
+
 const NOTHING_YET = {type: 'nothing-yet', say: 'Nobody has typed yet. Call wait_for_person again straight away.'};
 
 export async function createSession({stages, lint, lintOptions, store, host = {}, waitMs = WAIT_MS}) {
-  const told = {provider: false};
+  const told = {provider: false, candidate: false};
   // no page of a document leaves for the model before the person was told
   const once = read => read && (async a => { if (!told.provider) throw new Error(UNTOLD); return read(a); });
   const options = {stages, lint, lintOptions, host: {...host, text: once(host.text), look: once(host.look)}};
@@ -165,6 +189,7 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
   const listeners = new Set();
   const chat = [];        // [{from: 'person' | 'agent', text}], as the page shows it
   const inbox = [];       // what the person did that the agent has not been given yet
+  let pointing = [];      // [{kind, id}]: what the person clicked on the drawing, for their next message
   let waiter = null;      // the one next() that is waiting, if any
 
   function deliver(event) {
@@ -253,6 +278,23 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
     return r;
   }
 
+  // WHAT THE PERSON POINTS AT (spec #1984, story 33). They click a thing on the
+  // drawing and their next message carries it, named as the agent knows it:
+  // the kit's build.pointable() gives each thing's box and its words. A thing
+  // that is gone is not pointed at any more.
+  const pointed = () => {
+    const there = build.pointable();
+    return pointing.map(p => there.find(x => x.kind === p.kind && x.id === p.id)).filter(Boolean).map(({kind, id, says}) => ({kind, id, says}));
+  };
+  function point(kind, id) {
+    if (held) return {ok: false, refused: HELD};
+    if (!build.pointable().some(x => x.kind === kind && x.id === id)) return {ok: false, refused: `There is no ${kind} ${id} on the drawing.`};
+    const at = pointing.findIndex(p => p.kind === kind && p.id === id);
+    if (at < 0) pointing.push({kind, id}); else pointing.splice(at, 1);
+    changed();
+    return {ok: true, pointed: at < 0};
+  }
+
   // The stage the action list is about: the open one, or the last one worked
   // on once every stage is approved.
   function listed() {
@@ -267,7 +309,8 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
   let saving = Promise.resolve();
   function save() {
     if (held) return;       // work that could not be reopened stays as it was saved
-    const doc = {format: 2, record: build.record(), chat: chat.map(c => ({...c})), inbox: inbox.map(e => ({...e})), told: {...told}, work};
+    const doc = {format: 2, record: build.record(), chat: chat.map(c => ({...c})), inbox: inbox.map(e => ({...e})), told: {...told}, work,
+      pointing: pointing.map(p => ({...p}))};
     saving = saving.then(() => store.save(doc)).catch(e => { notice = `This work could not be saved in the browser: ${e.message}`; });
   }
 
@@ -280,6 +323,7 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
       inbox.push(...(saved.inbox ?? []));
       Object.assign(told, saved.told);
       work = saved.work ?? 1;
+      pointing = (saved.pointing ?? []).map(p => ({...p}));
     } catch (e) {
       held = true;
       notice = `The work saved in this browser could not be reopened: ${e.message}. It stays saved until you start a new device.`;
@@ -299,6 +343,9 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
       actions: listed(),
       files: build.files(),
       sources,
+      candidates: build.candidates(),
+      pointable: build.pointable(),
+      pointed: pointed(),
       underlay: f ? {figure: {name: f.document, page: f.page, width: f.width, height: f.height, dpi: f.dpi ?? null},
                      use: f.use, status: f.status, placement: f.status.placement} : null,
       told: {...told},
@@ -315,6 +362,7 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
       notice = '';
       chat.length = 0;
       inbox.length = 0;
+      pointing = [];
       changed();
     },
     tools({chat: withChat = false, all = false} = {}) {
@@ -340,10 +388,14 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
     say,
     note(text) { chat.push({from: 'page', text: String(text)}); changed(); },
     person(text) {
-      chat.push({from: 'person', text: String(text)});
-      deliver({type: 'message', text: String(text)});
+      // what they pointed at goes with this message, and is used up by it
+      const at = pointed();
+      pointing = [];
+      chat.push({from: 'person', text: String(text), ...(at.length ? {pointed: at.map(p => p.says)} : {})});
+      deliver({type: 'message', text: String(text), ...(at.length ? {pointed: at} : {})});
       changed();
     },
+    point,
     verdict,
     reopen,
     tell(what) {
