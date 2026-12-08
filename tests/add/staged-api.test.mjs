@@ -115,13 +115,51 @@ test('a typed message goes to the provider with the key, the stage\'s instructio
   assert.deepEqual(JSON.parse(result.content), {ok: true, result: {chassis: {width: 440, height: 43.6, depth: 300, ru: 1, mount: 'rack'}, front: {w: 440, h: 43.6}}});
 });
 
+test('a reopened stage reaches the model in the page\'s words with that stage\'s instructions, and so does a stage sent back to review', async t => {
+  const problems = [];
+  const session = await createSession({stages: STAGES, lint: async () => ({problems}), store: memory(), host: host()});
+  await sourced(session);
+  const p = provider([
+    {stop_reason: 'tool_use', content: [use('tu_1', 'set_panel', PANEL), use('tu_2', 'submit_stage_for_review', {})]},
+    {content: [text('The panel is ready for your review.')]},
+    {content: [text('On to the ears.')]},
+    {stop_reason: 'tool_use', content: [use('tu_3', 'set_gap', {fact: 'weight', note: 'no document states it'}), use('tu_4', 'submit_stage_for_review', {})]},
+    {content: [text('The sources are ready again.')]},
+    {content: [text('I will fix the panel.')]},
+  ]);
+  const connection = createApiConnection({session, fetch: p.fetch, waitMs: 20, retryMs: 1});
+  const said = () => session.view().chat.at(-1).text;
+  t.after(() => connection.stop());
+  connection.connect(KEY);
+  session.person('1 RU, 440 x 43.6 x 300 mm.');
+  await until('the panel went to review', () => session.view().review && said() === 'The panel is ready for your review.');
+  assert.equal(session.verdict({approved: true}).ok, true);
+  await until('the model was told of the approval', () => said() === 'On to the ears.');
+
+  // the panel will fail its check when it is read again
+  problems.push({rule: 'L125', severity: 'warning', line: 9, message: 'a rack device states `ru`.', hint: 'state ru'});
+  session.reopen('sources');
+  await until('the model changed the sources and submitted them', () => session.view().review?.stage === 'sources' && said() === 'The sources are ready again.');
+  const turns = p.requests[3].body.messages.filter(m => m.role === 'user').map(m => m.content.filter(b => b.type === 'text').map(b => b.text).join('\n'));
+  const reopened = turns.find(x => x.includes('reopened'));
+  assert.match(reopened, /^\[From the page\] The person reopened the sources stage, and its tools work again\..*The panel stage stays approved, and its checks run again when you submit\./s);
+  assert.match(reopened, /<stage id="sources" title="The sources and the facts">/, 'the reopened stage is briefed again');
+
+  // approving it sends the panel back, and the model is told why
+  assert.equal(session.verdict({approved: true}).ok, true);
+  await until('the model was told the panel came back', () => said() === 'I will fix the panel.');
+  const back = p.requests[5].body.messages.at(-1).content.filter(b => b.type === 'text').map(b => b.text).join('\n');
+  assert.match(back, /The person approved the sources stage\. The panel stage came back to review, because its checks now fail: L125: a rack device states `ru`\./);
+  assert.match(back, /<stage id="panel"/);
+});
+
 test('a stage review\'s notes reach the model as a spoken correction, and what the model was first given never changes behind it', async t => {
   const {session, connection, requests, chat} = await open([
     {stop_reason: 'tool_use', content: [use('tu_1', 'set_panel', PANEL), use('tu_2', 'submit_stage_for_review', {})]},
     {content: [text('The panel is ready for your review.')]},
     {stop_reason: 'tool_use', content: [use('tu_3', 'set_panel', {...PANEL, width: 438}), use('tu_4', 'submit_stage_for_review', {})]},
     {content: [text('Now 438 mm wide.')]},
-    {content: [text('That is every stage this page has.')]},
+    {content: [text('On to the ears.')]},
   ]);
   t.after(() => connection.stop());
   connection.connect(KEY);
@@ -140,8 +178,8 @@ test('a stage review\'s notes reach the model as a spoken correction, and what t
   assert.match(correction.content.at(-1).text, /did not approve the panel stage.*About 2 mm too wide\./s);
 
   session.verdict({approved: true});
-  await until('the model was told of the approval', () => chat().at(-1)[1] === 'That is every stage this page has.');
-  assert.match(requests[4].body.messages.at(-1).content.at(-1).text, /approved the panel stage.*Every stage/s);
+  await until('the model was told of the approval', () => chat().at(-1)[1] === 'On to the ears.');
+  assert.match(requests[4].body.messages.at(-1).content.map(b => b.text).join('\n'), /approved the panel stage.*<stage id="ears"/s);
 
   // The provider ties the model's thinking to the system prompt, the tools and
   // the earlier messages: each request is the last one with more on the end.

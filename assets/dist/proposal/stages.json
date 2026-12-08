@@ -80,7 +80,7 @@
     },
     {
      "name": "set_device",
-     "description": "Name the device: who makes it, its model, and the folder it takes in the library. Say whether it is a fixed device or a modular chassis. The answer says when the library already holds it. Call it again to correct it.",
+     "description": "Name the device: who makes it, its model, and the folder it takes in the library. Say whether it is a fixed device or a modular chassis. The answer says when the library already holds it, which the person is told and may carry on past. Call it again to correct it.",
      "inputSchema": {
       "type": "object",
       "additionalProperties": false,
@@ -444,10 +444,9 @@
      ]
     },
     {
-     "id": "new-fixed-device",
-     "says": "The device is named, the library does not hold it already, and it is not a modular chassis.",
+     "id": "fixed-device",
+     "says": "The device is named and it is not a modular chassis.",
      "device": [
-      "new",
       "fixed"
      ]
     },
@@ -609,6 +608,406 @@
      {
       "id": "panel-figures",
       "says": "The chassis width, height and depth, the rack units and the source they come from."
+     }
+    ]
+   }
+  },
+  {
+   "id": "ears",
+   "title": "The ears and the kits",
+   "produces": "For a rack device, whether its ears are built into the face or separate, what the ears span, the positions they can put the faceplate at with the one the device ships in, and each rail kit the device takes.",
+   "output": [
+    "chassis.ears",
+    "chassis.kits"
+   ],
+   "guide": "After the panel: the ears and the kits",
+   "instructions": "With the body sized, say how it attaches to a rack. This step is for a `rack`\ndevice only (L125). The keys and what reads them are in\n[rack-mounting-design.md](rack-mounting-design.md).\n\nRead the rack-mounting section of the installation guide, the rail or\nmounting-kit guide, any rail sizing matrix and the accessory table. Then write\ntwo keys under `chassis`. This is an example, and `acme/rack-kit@1` is a\nmade-up ref: the library holds no kit yet.\n\n```yaml\nchassis:\n  ears:\n    h: 43.5                       # only when the ears do not span the chassis height\n    y: 0.15\n    positions:\n      - {name: flush, at: 0, default: true}\n      - {name: mid, label: mid-mount, racks: [2-post], part: {kit: acme/rack-kit@1, part: mid}}\n  kits:\n    - {ref: acme/rack-kit@1, supply: in-box}\n```\n\nEach of the twelve rules below has its check.\n\n- **A position is written as the guide names it, and `at` only when a source\n  measures it.** `name` is `flush`, `recessed`, `mid`, `rear` or `proud`, and\n  the words of the vendor go in `label`. `at` is millimetres from the front of\n  the faceplate back to the plane the ears bolt to, positive when the ears are\n  behind the faceplate. Check: every `at` has a figure or a chassis drawing\n  behind it, cited in provenance. A position the guide names without a number\n  is written without one.\n- **Two positions with the same name are told apart by `label`.** Check: L165\n  is quiet.\n- **The shipped position is the `default`, and there is at most one.** Take it\n  from the figure that shows the ears as they come in the box, and cite that\n  figure in provenance. Check: L160 passes, and the default sits beside that\n  figure at Gate 1b.\n- **A restriction the source states is written; one it does not state is not.**\n  `racks` limits a position to `4-post`, `2-post` or `2-post-centre`. A\n  position that needs a part other than the shipped ears names it as\n  `part: {kit, part}`: the ref of a kit the device lists, and the id of a part\n  of that kit. Check: L162 passes.\n- **`h` and `y` are written only when the ears do not span the chassis\n  height.** Without them the generic ear runs the full height. `color` is\n  written only when the ears are not silver. Check: L164 is quiet, and the\n  photograph shows ears shorter than the body, or of another colour.\n- **Every kit the device takes is listed, and a kit is modelled once.** Each\n  entry under `kits` has a `ref` and `supply: in-box` or `optional`, and\n  `variant: reversed` for a kit that mounts the box ports to the hot aisle.\n  A kit already in the library is referenced, never copied, because one rail\n  serves many chassis. A kit that is not there is written as a `kind: kit`\n  contract under the vendor namespace\n  ([library/components/README.md](../library/components/README.md#rail-kits)),\n  with its parts as ordinary components. Check: the accessory table has no\n  kit SKU that `kits` lacks, L161 passes, and a search of the library for the\n  kit SKU and its ranges finds no second copy.\n- **A kit is listed, never placed.** It does not go in a view, a bay or a\n  `parts:` list. Check: L5 and L10 pass.\n- **A range that differs for this device is an override, not a second kit.**\n  When the matrix gives this chassis another range, write\n  `depth: {config, range}` on the reference. `config` is the id of the kit\n  configuration, and `range` replaces its `depth` whole, so it has the same\n  shape: one `[min, max]`, or the same hole types. Check: L163 passes.\n- **A range comes from the newest source that gives it.** Convert inches to\n  millimetres and keep the printed figures in provenance. Check: the\n  provenance of the kit names every source that gives the range, with its\n  date, and says which one lost.\n- **The ears are not drawn, and `common/rack-ear@1` is not placed on a new\n  device.** The face stays the metal between the folds. A generic ear is\n  drawn from `ears.h`, `ears.y` and `ears.color`, or from the chassis height,\n  only when a viewer asks for it. Check: `./build.sh --device <model>` output\n  has no ears, and `render.py --with ears` shows one pair for a device that\n  gets one. A device that\n  still places `common/rack-ear@1` drops those placements, and states\n  `chassis.ears`, in the change that next takes it to a major (#910).\n- **What nothing draws or exports stays in provenance:** screw sizes, torque,\n  install order, load ratings and the racks a vendor tested. Check: none of\n  them is a key under `ears`, under `kits` or in a kit contract; the schema\n  admits no such key, so L1 refuses one.\n- **A guide that names no position and no kit leaves both keys out,** and the\n  device opens a gap saying where you looked. Check: the gap names the\n  document and the section.\n\n**Gate 1b: the default position is the one in the figure.** Lint the device\n(`./build.sh --device <model>`); L125 and L160 to L165 are clean, and so are\nL155 to L159 for a kit you wrote. Then put the `default` position beside the\nrack-mounting figure it came from, and each kit range beside the newest\nsource that gives it.",
+   "tools": [
+    {
+     "name": "set_ears",
+     "description": "Say how the device's ears are made, and where they can put the faceplate. `built-in` ears are the ends of a face as wide as the rack; `separate` ears are brackets on a narrower body, and are never drawn on the face. Give a position only as the guide names it, and its `at` only when a source measures it. Each call replaces the last. Only a rack device has ears.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "ears",
+       "source"
+      ],
+      "properties": {
+       "ears": {
+        "type": "string",
+        "enum": [
+         "built-in",
+         "separate",
+         "behind",
+         "none"
+        ],
+        "description": "`built-in`: one piece with a face 480 mm wide or more. `separate`: brackets bolted or folded onto a narrower body. `behind`: flanges folded back behind a body as wide as the rack. `none`: the part is not bolted to the posts at all."
+       },
+       "positions": {
+        "type": "array",
+        "description": "The named places the ears can put the faceplate, each {name, label, at, default, racks, part}. `name` is flush, recessed, mid, rear or proud; `label` is the vendor's own words; `at` is mm from the front of the faceplate back to the plane the ears bolt to; `default: true` marks the one position the device ships in; `racks` lists 4-post, 2-post or 2-post-centre when the source restricts it; `part` is {kit, part} for a position that needs a part of a listed kit."
+       },
+       "h": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "The height the ears span in mm, only when they do not span the chassis height."
+       },
+       "y": {
+        "type": "number",
+        "minimum": 0,
+        "description": "The bottom of the ears above the bottom of the chassis in mm, with `h`."
+       },
+       "color": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The colour of the ears, only when they are not silver."
+       },
+       "source": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The document, page and figure that shows the ears as they ship, and each position."
+       }
+      }
+     }
+    },
+    {
+     "name": "add_kit",
+     "description": "List a rail, bracket or slide kit the device takes. The kit is one the library holds, named by its ref; it is listed and never placed on a face.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "ref",
+       "supply"
+      ],
+      "properties": {
+       "ref": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The kit in the library, namespace/name@major."
+       },
+       "supply": {
+        "type": "string",
+        "enum": [
+         "in-box",
+         "optional"
+        ],
+        "description": "`in-box` when it ships with the device, `optional` when it is sold separately."
+       },
+       "variant": {
+        "type": "string",
+        "enum": [
+         "reversed"
+        ],
+        "description": "`reversed` for a kit that mounts the device with its ports to the hot aisle."
+       }
+      }
+     }
+    },
+    {
+     "name": "remove_kit",
+     "description": "Take a kit off the device's list.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "ref"
+      ],
+      "properties": {
+       "ref": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The kit's ref",
+        "as it was listed.": null
+       }
+      }
+     }
+    }
+   ],
+   "checks": [
+    {
+     "id": "ears-stated",
+     "says": "A rack device says whether its ears are built into the face or separate, and the chassis width agrees.",
+     "ears": [
+      "stated"
+     ]
+    },
+    {
+     "id": "ears-lint",
+     "says": "The positions hold together, at most one is the shipped one, and every kit listed is a kit the library holds.",
+     "lint": [
+      "L0",
+      "L1",
+      "L125",
+      "L160",
+      "L161",
+      "L162",
+      "L163",
+      "L164",
+      "L165"
+     ]
+    }
+   ],
+   "review": {
+    "shows": [
+     {
+      "id": "ears-and-kits",
+      "says": "How the ears are made, the positions they give with the shipped one marked, and the kits the device takes."
+     },
+     {
+      "id": "ears-face",
+      "says": "The front face as the ears leave it, over the source underlay."
+     }
+    ]
+   }
+  },
+  {
+   "id": "cutouts",
+   "title": "The cutouts",
+   "produces": "Every opening in the metal of the front face, one cutout for each, at its measured place and size and named after what will go in it.",
+   "output": [
+    "views.front.panel.cutouts"
+   ],
+   "guide": "Stage 2: the cutouts",
+   "instructions": "Declare every hole in `panel.cutouts` before choosing what goes in it.\n\n```yaml\npanel:\n  cutouts:\n  - {id: p1,  at: [46.0, 12.0], size: [14.25, 10.4], shape: rect}\n  - {id: sys, at: [9.5, 31.5],  size: [3.0, 3.0],    shape: circle}\n```\n\n- One cutout per opening in the metal. A 48-port block is 48 cutouts on a\n  measured pitch, not one rectangle.\n- Standard openings come from the registry; `conforms:` on the component you\n  will place there tells you the size. Do not eyeball an SFP aperture.\n- The pitch of a ganged block is a lookup too. Read the entry in\n  `spec/schemas/standards.yaml` before measuring a pitch off an image, and use\n  the image only to count and to anchor the block. The entry says it in one of\n  three ways:\n  - An explicit `pitch` is read with its `pitch-kind`. `target` is the value\n    to use (`qsfp-ganged`, 19.0). `floor` is a minimum to clear, not a value\n    to place at (for example `xfp`, `cfp2`, `mpo-adapter` and\n    `keystone-opening`); the pitch itself still comes from the device.\n  - With no `pitch` key, read the notes of the entry. `sfp-ganged` abuts at\n    its `w` of 14.25. `rj45-ganged` has a `w` of 12.7 and states its pitch,\n    13.97, in its notes.\n  - Stacked rows read `row-pitch` where the entry has one (`sfp-ganged`,\n    15.0).\n- Positions come from the mechanical drawing. If you only have a guide figure,\n  derive pitch and count from it and anchor to a datasheet dimension.\n- Name a cutout after the thing that goes in it. That identity is what ties the\n  two together in the rules and in the tree.\n\nA cutout is a promise that something is there. If you punch one and neither\nplace a part in it nor draw anything inside it, the render shows a dark empty\nhole, as four rocker-switch cutouts with nothing in them once did on a rear\nface. Either seat something, draw the thing as decor, or do not punch the hole. L39\nreports openings nothing fills, checks that no two overlap, that each matches\nthe standard its occupant conforms to, and that no legend is printed on one. It\nsays nothing about a panel that declares no cutouts at all.\n\nAn opening that holds several replaceable units is a frame, not a bay. A\npower shelf, a fan band or a card cage is one cutout with a bay of its own\nfor each unit inside it. L39 counts the opening as filled when its bays cover\nhalf of its area, so the cutout needs no placement of its own id. Do not fold\nthe bays into one bay named after the opening; each bay id is published. Make\na bay of the opening itself only where the opening takes one unit and no bay\nstands in it.\n\n**Gate 2.** Render and overlay again. Every hole lines up with the reference.\nCount them. This is the last cheap moment to fix a pitch error; after\ncomponents are placed, moving 48 holes means moving 48 parts and 48 labels.",
+   "tools": [
+    {
+     "name": "set_cutout",
+     "description": "Add one opening to the front face, in millimetres from the face's top-left corner. Calling it again with the same id replaces that opening.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "id",
+       "x",
+       "y",
+       "w",
+       "h"
+      ],
+      "properties": {
+       "id": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The name of what goes in the opening: lower-case letters, digits and hyphens."
+       },
+       "x": {
+        "type": "number",
+        "description": "The opening's left edge",
+        "in mm from the left of the face.": null
+       },
+       "y": {
+        "type": "number",
+        "description": "The opening's top edge",
+        "in mm from the top of the face.": null
+       },
+       "w": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "Its width in mm."
+       },
+       "h": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "Its height in mm."
+       },
+       "shape": {
+        "type": "string",
+        "enum": [
+         "rect",
+         "circle",
+         "d-sub",
+         "slot",
+         "octagon"
+        ],
+        "description": "Left out, it is `rect`."
+       },
+       "rx": {
+        "type": "number",
+        "minimum": 0,
+        "description": "The corner radius of a `rect`, in mm."
+       }
+      }
+     }
+    },
+    {
+     "name": "add_cutout_row",
+     "description": "Add a row of equal openings on one pitch, left to right: a ganged block of ports is one opening for each port. They are named with the prefix and a number that counts up.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "prefix",
+       "count",
+       "x",
+       "y",
+       "w",
+       "h",
+       "pitch"
+      ],
+      "properties": {
+       "prefix": {
+        "type": "string",
+        "minLength": 1,
+        "description": "What the openings are named after: `p` gives p1, p2, p3."
+       },
+       "first": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "The number of the first opening. Left out, it is 1."
+       },
+       "count": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "How many openings the row has."
+       },
+       "x": {
+        "type": "number",
+        "description": "The left edge of the first opening",
+        "in mm from the left of the face.": null
+       },
+       "y": {
+        "type": "number",
+        "description": "The top edge of the row",
+        "in mm from the top of the face.": null
+       },
+       "w": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "The width of one opening in mm."
+       },
+       "h": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "The height of one opening in mm."
+       },
+       "pitch": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "From the left edge of one opening to the left edge of the next, in mm."
+       },
+       "shape": {
+        "type": "string",
+        "enum": [
+         "rect",
+         "circle",
+         "d-sub",
+         "slot",
+         "octagon"
+        ],
+        "description": "Left out, it is `rect`."
+       }
+      }
+     }
+    },
+    {
+     "name": "move_cutouts",
+     "description": "Move the named openings together by millimetres, right and down. Use it when the person says a block is a little off.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "ids"
+      ],
+      "properties": {
+       "ids": {
+        "type": "array",
+        "description": "The ids of the openings to move."
+       },
+       "dx": {
+        "type": "number",
+        "description": "Millimetres to the right. A negative number moves them left."
+       },
+       "dy": {
+        "type": "number",
+        "description": "Millimetres down. A negative number moves them up."
+       }
+      }
+     }
+    },
+    {
+     "name": "remove_cutouts",
+     "description": "Take the named openings off the face.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "ids"
+      ],
+      "properties": {
+       "ids": {
+        "type": "array",
+        "description": "The ids of the openings to remove."
+       }
+      }
+     }
+    },
+    {
+     "name": "underlay_measure",
+     "description": "Measure between two points of the figure, in millimetres. Positions and sizes come from this answer and never from an estimate off the picture.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "a",
+       "b"
+      ],
+      "properties": {
+       "a": {
+        "type": "object",
+        "description": "A point {x, y} in figure pixels."
+       },
+       "b": {
+        "type": "object",
+        "description": "A point {x, y} in figure pixels."
+       }
+      }
+     }
+    },
+    {
+     "name": "underlay_status",
+     "description": "How far the figure can be trusted: its scale, its proof, the orthographic verdict, whether it may be measured and where it lies.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+     }
+    }
+   ],
+   "checks": [
+    {
+     "id": "cutouts-file",
+     "says": "The file parses and fits the schema.",
+     "lint": [
+      "L0",
+      "L1"
+     ]
+    },
+    {
+     "id": "cutouts-apart",
+     "says": "No two openings overlap.",
+     "lint": [
+      "L39"
+     ],
+     "severity": "error"
+    },
+    {
+     "id": "cutouts-on-face",
+     "says": "Every opening lies on the face, inside its edges.",
+     "lint": [
+      "L150"
+     ]
+    }
+   ],
+   "review": {
+    "shows": [
+     {
+      "id": "cutouts-over-underlay",
+      "says": "Every opening over the source underlay, with silkscreen left out."
+     },
+     {
+      "id": "cutouts-count",
+      "says": "How many openings there are, and each one's name, place and size."
      }
     ]
    }

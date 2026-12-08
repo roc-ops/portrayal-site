@@ -32,8 +32,11 @@
 //                     the same, for a proposal edited by hand (#1993): `files`
 //                     is the file set, with this build's device box in it, and
 //                     it is the proposal from then on. The record gains
-//                     {stage, type: 'edit', files} before the submission. A
-//                     later tool call writes the whole file again.
+//                     {stage, type: 'edit', files} before the submission. From
+//                     then on a tool that writes the device file is refused,
+//                     so the edit is never lost: the next change is made in
+//                     the file too. A file handed in exactly as the tools
+//                     wrote it is no edit.
 //   await build.check({files})
 //                     whether an approved stage's output changed, in `files`
 //                     or, left out, in the build's own:
@@ -50,13 +53,18 @@
 //                     renderProposal: [{box, path, text}]
 //   build.sources()   what the sources stage holds (#1992):
 //                     {device, inLibrary, facts, gaps, figure, noFigure,
-//                     unchecked, stops}. `device` is null until set_device
+//                     unchecked, stops, notices}. `device` is null until set_device
 //                     names it. `figure` is the source underlay: where it came
 //                     from, its size, `use` ('measure' | 'count' | 'unsettled'),
 //                     `status` and `state`. `unchecked` is the sentence that
 //                     marks the front face "Not checked against a drawing", or
 //                     null. `stops` is what ends the work before anything is
-//                     drawn, each {id, says}, for a page to tell the person.
+//                     drawn (a modular chassis), each {id, says}, for a page to
+//                     tell the person. `notices` is what the person is told
+//                     and may carry on past: the library already holds the
+//                     device, so the library's is used in place of theirs
+//                     (ADR 0002). The stage's review carries the notices, and
+//                     approving it is the person's choice to carry on.
 //   build.record()    the action record: {format: 2, device, actions}, plain
 //                     JSON. `device` is what set_device last named, or null.
 //                     Each action is {stage, type: 'call', tool, args, ok,
@@ -99,10 +107,11 @@
 // refuses a definition that names a tool it does not have.
 //
 // A CHECK IS OF ONE KIND. `facts`, `device` and `figure` ask what the sources
-// stage holds: each named fact stated or a gap, a device that is new and
+// stage holds: each named fact stated or a gap, a device that is named and
 // fixed, a figure that is aligned, marked for counting, or absent.
 // THE REST ARE THE LIBRARY'S OWN LINT (ADR 0001). A `lint` check lists rule
-// codes; a finding of one of them, error or warning, fails it. `lint` is
+// codes; a finding of one of them, error or warning, fails it (only an error,
+// for a check that says `severity: error`). `lint` is
 // `files => Promise<{problems}>`: lintProposal by default (give its options as
 // `lintOptions`), or the caller's own, which is how a checkout runs the Python
 // directly.
@@ -135,7 +144,8 @@ export function loadStages({ bundleUrl } = {}) {
 // draft and its arguments, already checked against the tool's inputSchema,
 // changes the draft and returns the result the agent reads, or `refuse(why)`.
 // Positions and sizes an agent uses later come from these results.
-//   writes     the tool writes the device file, so a hand edit is replaced
+//   writes     the tool writes the device file, so it is refused once the
+//              file was edited by hand
 //   transient  the tool only reads a document for the agent. What it returns
 //              (a page's text, an image) is not kept in the action record, and
 //              a replay does not run it.
@@ -201,8 +211,10 @@ const TOOLS = {
       Object.assign(draft, { device, form: a.form, inLibrary: known,
         deviceSource: { document: a.document, page: a.page, ...(a.where ? { where: a.where } : {}) } });
       const stops = stopsOf(draft);
-      return { device: { ...device }, form: a.form, inLibrary: copy(known),
-        ...(stops.length ? { say: `${stops.map(s => s.says).join(' ')} Tell the person now, before anything is drawn, and do not go on.` } : {}) };
+      const notices = noticesOf(draft);
+      const say = stops.length ? `${stops.map(s => s.says).join(' ')} Tell the person now, before anything is drawn, and do not go on.`
+        : notices.length ? `${notices.map(s => s.says).join(' ')} Tell the person now, before anything is drawn. They choose at this stage's review.` : null;
+      return { device: { ...device }, form: a.form, inLibrary: copy(known), ...(say ? { say } : {}) };
     },
   },
   set_fact: {
@@ -259,16 +271,158 @@ const TOOLS = {
       return { chassis: { ...chassis }, front: { w: a.width, h: a.height } };
     },
   },
+
+  set_ears: {
+    writes: true,
+    run(draft, a) {
+      const lone = a.ears === 'none' && ['positions', 'h', 'y', 'color'].find(k => a[k] !== undefined);
+      if (lone) return refuse(`a part with no ears has no \`${lone}\``);
+      if (a.positions && (!a.positions.length || a.positions.some(p => p === null || typeof p !== 'object' || typeof p.name !== 'string'))) {
+        return refuse('`positions` is a list of positions, each with the `name` the guide gives it');
+      }
+      const ears = { ears: a.ears, source: a.source };
+      for (const k of ['h', 'y', 'color', 'positions']) if (a[k] !== undefined) ears[k] = copy(a[k]);
+      const wrong = earsWrong(draft, ears);
+      if (wrong) return refuse(wrong);
+      draft.ears = ears;
+      const span = ears.h !== undefined || ears.y !== undefined ? { span: { ...(ears.h !== undefined ? { h: ears.h } : {}), ...(ears.y !== undefined ? { y: ears.y } : {}) } } : {};
+      return { ears: ears.ears, ...span, ...(ears.color ? { color: ears.color } : {}), ...(ears.positions ? { positions: copy(ears.positions) } : {}) };
+    },
+  },
+  add_kit: {
+    writes: true,
+    run(draft, a) {
+      const wrong = notRacked(draft);
+      if (wrong) return refuse(wrong);
+      if (draft.kits.some(k => k.ref === a.ref)) return refuse(`${a.ref} is listed already. A kit is listed once`);
+      draft.kits.push({ ref: a.ref, supply: a.supply, ...(a.variant ? { variant: a.variant } : {}) });
+      return { kits: copy(draft.kits) };
+    },
+  },
+  remove_kit: {
+    writes: true,
+    run(draft, a) {
+      if (!draft.kits.some(k => k.ref === a.ref)) return refuse(`${a.ref} is not listed. The kits listed are: ${draft.kits.map(k => k.ref).join(', ') || 'none'}`);
+      draft.kits = draft.kits.filter(k => k.ref !== a.ref);
+      return { kits: copy(draft.kits) };
+    },
+  },
+
+  set_cutout: {
+    writes: true,
+    run(draft, a) {
+      if (!SEGMENT.test(a.id)) return refuse(BAD_ID(a.id));
+      const cut = cutoutOf(a.id, a.x, a.y, a);
+      const at = draft.cutouts.findIndex(c => c.id === a.id);
+      if (at < 0) draft.cutouts.push(cut); else draft.cutouts[at] = cut;
+      return { cutout: copy(cut), face: 'front', box: boxOf([cut]), count: draft.cutouts.length };
+    },
+  },
+  add_cutout_row: {
+    writes: true,
+    run(draft, a) {
+      const row = Array.from({ length: a.count }, (_, i) => cutoutOf(`${a.prefix}${(a.first ?? 1) + i}`, a.x + i * a.pitch, a.y, a));
+      const bad = row.find(c => !SEGMENT.test(c.id));
+      if (bad) return refuse(BAD_ID(bad.id));
+      for (const cut of row) {
+        const at = draft.cutouts.findIndex(c => c.id === cut.id);
+        if (at < 0) draft.cutouts.push(cut); else draft.cutouts[at] = cut;
+      }
+      return { ids: row.map(c => c.id), face: 'front', box: boxOf(row), count: draft.cutouts.length };
+    },
+  },
+  move_cutouts: {
+    writes: true,
+    run(draft, a) {
+      const lost = noCutout(draft, a.ids);
+      if (lost) return refuse(lost);
+      const moved = draft.cutouts.filter(c => a.ids.includes(c.id));
+      for (const c of moved) c.at = [mm(c.at[0] + (a.dx ?? 0)), mm(c.at[1] + (a.dy ?? 0))];
+      return { ids: moved.map(c => c.id), face: 'front', box: boxOf(moved), count: draft.cutouts.length };
+    },
+  },
+  remove_cutouts: {
+    writes: true,
+    run(draft, a) {
+      const lost = noCutout(draft, a.ids);
+      if (lost) return refuse(lost);
+      const gone = draft.cutouts.filter(c => a.ids.includes(c.id)).map(c => c.id);
+      draft.cutouts = draft.cutouts.filter(c => !a.ids.includes(c.id));
+      return { ids: gone, face: 'front', count: draft.cutouts.length };
+    },
+  },
 };
 
-// What stops the work before anything is drawn (spec #1984, stories 13 and 14).
+// ---- the cutouts ----------------------------------------------------------------
+// An id as the device schema takes one, and a millimetre to three places, so a
+// row on a pitch does not write 60.250000000000004.
+const SEGMENT = /^[a-z0-9]+(-[a-z0-9]+)*$/;
+const BAD_ID = id => `an opening's id is lower-case letters, digits and hyphens, got ${JSON.stringify(id)}`;
+const mm = v => Math.round((v + Number.EPSILON) * 1000) / 1000 || 0;
+
+const cutoutOf = (id, x, y, a) => ({ id, at: [mm(x), mm(y)], size: [a.w, a.h], shape: a.shape ?? 'rect', ...(a.rx !== undefined ? { rx: a.rx } : {}) });
+
+// The box that holds the given cutouts, in the face's millimetres.
+function boxOf(cuts) {
+  const x = Math.min(...cuts.map(c => c.at[0])), y = Math.min(...cuts.map(c => c.at[1]));
+  return { x, y, w: mm(Math.max(...cuts.map(c => c.at[0] + c.size[0])) - x), h: mm(Math.max(...cuts.map(c => c.at[1] + c.size[1])) - y) };
+}
+
+function noCutout(draft, ids) {
+  if (!ids.length || ids.some(id => typeof id !== 'string')) return '`ids` is a list of the ids of openings, and it is empty or holds something else';
+  const lost = ids.filter(id => !draft.cutouts.some(c => c.id === id));
+  return lost.length ? `there is no cutout ${lost.join(', ')}. The cutouts are: ${draft.cutouts.map(c => c.id).join(', ') || 'none yet'}` : null;
+}
+
+// ---- the ears -----------------------------------------------------------------
+// A face 480 mm wide or more already has its ears in it (ears.EAR_WIDE in the
+// library's tools, which L43 reads).
+const EAR_WIDE = 480;
+const EARS_SAID = { 'built-in': 'Ears built into the face.', separate: 'Separate ears.', behind: 'Ears folded back behind the body.', none: 'No ears.' };
+
+const notRacked = draft => (draft.panel.chassis.mount === 'rack' ? null
+  : `this device mounts as \`${draft.panel.chassis.mount}\`, and only a rack device has ears and kits. There is nothing to state: submit the stage`);
+
+// Why a statement about the ears cannot be true of this chassis, or null.
+function earsWrong(draft, ears) {
+  const wrong = notRacked(draft);
+  if (wrong) return wrong;
+  const width = draft.panel.chassis.width;
+  if (ears.ears === 'built-in' && width < EAR_WIDE) {
+    return `ears built into the face are the ends of a plate ${EAR_WIDE} mm wide or more, and this chassis is ${width} mm wide. Say \`separate\` for ears that are not part of the face`;
+  }
+  if (ears.ears === 'separate' && width >= EAR_WIDE) {
+    return `a chassis ${width} mm wide is as wide as the rack, so its ears are in the face already. Say \`built-in\`, or \`behind\` for flanges folded back behind the body`;
+  }
+  return null;
+}
+
+// `chassis.ears` as the device file writes it, or undefined when nothing is written.
+function earsValue(ears) {
+  if (ears.ears === 'none') return { none: true };
+  const out = {};
+  for (const k of ['h', 'y', 'color']) if (ears[k] !== undefined) out[k] = ears[k];
+  if (ears.ears === 'behind') out.behind = true;
+  if (ears.positions) out.positions = ears.positions;
+  if (ears.ears === 'behind' && Object.keys(out).length === 1) return 'behind';
+  return Object.keys(out).length ? out : undefined;
+}
+
+// What stops the work before anything is drawn (spec #1984, story 14).
 function stopsOf(draft) {
-  const out = [];
-  if (!draft.device) return out;
-  const ref = `${draft.device.vendor}/${draft.device.name}`;
-  if (draft.inLibrary) out.push({ id: 'in-library', says: `${draft.device.manufacturer} ${draft.device.model} is already in the library, as ${draft.inLibrary.ref ?? ref}. Add a device builds a device the library does not hold.` });
-  if (draft.form === 'modular') out.push({ id: 'modular', says: `${draft.device.manufacturer} ${draft.device.model} is a modular chassis. Add a device builds fixed devices only for now.` });
-  return out;
+  if (draft.device && draft.form === 'modular') {
+    return [{ id: 'modular', says: `${draft.device.manufacturer} ${draft.device.model} is a modular chassis. Add a device builds fixed devices only for now.` }];
+  }
+  return [];
+}
+
+// What the person is told before anything is drawn, and may carry on past
+// (story 13). The library wins over a proposal with the same ref (ADR 0002),
+// so a device it already holds is the person's choice, made at the stage review.
+function noticesOf(draft) {
+  if (!draft.device || !draft.inLibrary) return [];
+  const ref = draft.inLibrary.ref ?? `${draft.device.vendor}/${draft.device.name}`;
+  return [{ id: 'in-library', says: `${draft.device.manufacturer} ${draft.device.model} is already in the library, as ${ref}. The work can carry on, and the library's device is then used in place of this one.` }];
 }
 
 // Why the front face is not checked against a drawing, or null when it is
@@ -284,6 +438,16 @@ function uncheckedOf(draft) {
 
 // ---- the proposal as files ----------------------------------------------------
 const q = s => JSON.stringify(String(s));   // a JSON string is a YAML double-quoted scalar
+
+// A value on one line, as YAML flow: `{name: flush, at: 0, default: true}`.
+const BARE = /^[A-Za-z][A-Za-z0-9_./@-]*$/;
+const WORD = /^(true|false|null|yes|no|on|off|y|n)$/i;
+function flow(v) {
+  if (Array.isArray(v)) return `[${v.map(flow).join(', ')}]`;
+  if (v && typeof v === 'object') return `{${Object.entries(v).filter(([, x]) => x !== undefined).map(([k, x]) => `${k}: ${flow(x)}`).join(', ')}}`;
+  if (typeof v === 'string') return BARE.test(v) && !WORD.test(v) ? v : q(v);
+  return String(v);
+}
 
 // The device file. Before the panel stage it holds the device's name and
 // nothing to draw; that form is only read for a stage's output, never linted
@@ -306,6 +470,7 @@ function deviceYaml(device, draft) {
     '  chassis:',
     `    confidence: ${confidence}`,
     `    note: ${q(source)}`,
+    ...(draft.ears ? ['  ears:', `    note: ${q(`${EARS_SAID[draft.ears.ears]} ${draft.ears.source}`)}`] : []),
     'chassis:',
     `  width: ${chassis.width}`,
     `  height: ${chassis.height}`,
@@ -313,7 +478,18 @@ function deviceYaml(device, draft) {
   );
   if (chassis.ru !== undefined) lines.push(`  ru: ${chassis.ru}`);
   if (chassis.mount !== 'rack') lines.push(`  mount: ${chassis.mount}`);
+  const ears = draft.ears && earsValue(draft.ears);
+  if (typeof ears === 'string') lines.push(`  ears: ${ears}`);
+  else if (ears) {
+    lines.push('  ears:');
+    for (const [k, v] of Object.entries(ears)) {
+      if (k === 'positions') lines.push('    positions:', ...v.map(p => `    - ${flow(p)}`));
+      else lines.push(`    ${k}: ${flow(v)}`);
+    }
+  }
+  if (draft.kits.length) lines.push('  kits:', ...draft.kits.map(k => `  - ${flow(k)}`));
   lines.push('views:', '  front:', `    size: {w: ${chassis.width}, h: ${chassis.height}}`);
+  if (draft.cutouts.length) lines.push('    panel:', '      cutouts:', ...draft.cutouts.map(c => `      - ${flow(c)}`));
   return `${lines.join('\n')}\n`;
 }
 
@@ -347,7 +523,7 @@ function badArgs(schema, args) {
 const copy = v => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
-const KINDS = ['lint', 'facts', 'device', 'figure'];
+const KINDS = ['lint', 'facts', 'device', 'figure', 'ears'];
 
 function checkDefinitions(stages) {
   if (!stages || stages.format !== 1 || !Array.isArray(stages.stages) || !stages.stages.length) {
@@ -371,7 +547,7 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
   const defs = stages.stages;
   const limit = stages.attempts ?? 3;
   const lists = name => s => s.tools.some(t => t.name === name);
-  const draft = { device: null, form: null, inLibrary: null, deviceSource: null, facts: {}, gaps: {}, figure: null, noFigure: null, panel: null };
+  const draft = { device: null, form: null, inLibrary: null, deviceSource: null, facts: {}, gaps: {}, figure: null, noFigure: null, panel: null, ears: null, kits: [], cutouts: [] };
   const approved = new Set();
   const actions = [];
   let review = null;     // the open stage review
@@ -408,6 +584,7 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
       noFigure: draft.noFigure,
       unchecked: uncheckedOf(draft),
       stops: stopsOf(draft),
+      notices: noticesOf(draft),
     };
   }
 
@@ -436,6 +613,13 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     name = String(name);
     const action = { stage: open()?.id ?? null, type: 'call', tool: name, args: copy(args) ?? null };
     let refused = refusal(name, args);
+    // A HAND EDIT IS NEVER DROPPED. A tool that writes the device file writes
+    // the whole of it from the tools' own draft, which knows nothing of an
+    // edit made in the file. So after one, such a tool is refused, and the
+    // change is made where the edit was: in the file.
+    if (!refused && handed && TOOLS[name].writes) {
+      refused = `${name}: device.yaml was edited by hand, and this tool would write the whole file again from the tools' own figures and lose that edit. Make this change in the file, and submit the file.`;
+    }
     let result;
     if (!refused) {
       const tool = TOOLS[name];
@@ -452,7 +636,6 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
         refused = `${name}: ${String(e?.message ?? e).replace(/\.$/, '')}.`;
       }
       if (!refused) {
-        if (tool.writes) handed = null;      // the tool writes the whole file again, from the draft
         if (!tool.transient && Object.keys(asked ?? answers).length) action.host = copy(asked ?? answers);
       }
     }
@@ -472,9 +655,16 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     }
     if (c.device) {
       if (!draft.device) return [failure(c, 'The device is not named yet: call set_device.')];
-      const wanted = { 'in-library': 'new', modular: 'fixed' };
+      const wanted = { modular: 'fixed' };
       return stopsOf(draft).filter(s => c.device.includes(wanted[s.id])).map(s => failure(c,
         `${s.says} Tell the person, and do not go on.`));
+    }
+    if (c.ears) {
+      // a file edited by hand is lint's to read; a device that is not racked has no ears to state
+      if (handed || !draft.panel || draft.panel.chassis.mount !== 'rack') return [];
+      if (!draft.ears) return [failure(c, 'Whether the ears are built into the face or separate is not stated: call set_ears.')];
+      const wrong = earsWrong(draft, draft.ears);
+      return wrong ? [failure(c, `${wrong[0].toUpperCase()}${wrong.slice(1)}.`)] : [];
     }
     const f = draft.figure;
     const outcome = draft.noFigure ? 'none' : !f ? null : { measure: 'aligned', count: 'counted' }[figureUse(f)] ?? null;
@@ -484,18 +674,25 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
       : 'No figure is chosen for the front face. Choose one with choose_figure, or say there is none with no_figure.')];
   }
 
-  async function failuresOf(stage) {
+  // What lint says of the proposal as it stands, asked once for one submission
+  // however many stages are read from it.
+  function linting() {
+    let asked = null;
+    const run = lint ?? (async f => (await import('./proposal.js')).lintProposal(f, lintOptions ?? {}));
+    return () => (asked ??= run(files()));
+  }
+
+  async function failuresOf(stage, asked = linting()) {
     const out = stage.checks.filter(c => !c.lint).flatMap(held);
     const linted = stage.checks.filter(c => c.lint);
     if (!linted.length) return out;
-    const set = files();
-    if (!set.length) {
+    if (!files().length) {
       return [...out, ...linted.map(c => failure(c,
         `Nothing has been built in ${named(stage)} yet. Its tools are: ${stage.tools.map(t => t.name).join(', ')}.`))];
     }
-    const run = lint ?? (async f => (await import('./proposal.js')).lintProposal(f, lintOptions ?? {}));
-    const { problems } = await run(set);
-    return [...out, ...linted.flatMap(c => problems.filter(p => c.lint.includes(p.rule)).map(p => ({
+    const { problems } = await asked();
+    const fails = (c, p) => c.lint.includes(p.rule) && (c.severity !== 'error' || p.severity === 'error');
+    return [...out, ...linted.flatMap(c => problems.filter(p => fails(c, p)).map(p => ({
       check: c.id, says: c.says, rule: p.rule, severity: p.severity, line: p.line ?? null, message: p.message, hint: p.hint ?? null,
     })))];
   }
@@ -503,15 +700,22 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
   // One submission's outcome, from the checks or from a record being replayed.
   // `output` is the stage's output as the submitted files state it, where the
   // caller can read one (`outputs`): an approval pins it.
-  function settle(stage, failures, output) {
+  // `later` is what the approved stages after this one answered when their
+  // checks were run again on the same files: [{stage, passed, failures}].
+  function settle(stage, failures, output, later) {
     const passed = failures.length === 0;
     if (!passed) attempts += 1;
     if (passed || attempts >= limit) {
       review = { stage: stage.id, passed, failures: copy(failures), shows: copy(stage.review.shows), attempts };
       if (passed && output !== undefined) review.output = copy(output);
+      // what the person chooses by approving: told in the review of the stage that names the device
+      const notices = stage.tools.some(t => t.name === 'set_device') ? noticesOf(draft) : [];
+      if (notices.length) review.notices = notices;
+      if (passed && later?.length) review.later = copy(later);
     }
     actions.push({ stage: stage.id, type: 'submit', passed, failures: copy(failures), review: !!review });
     if (review?.output !== undefined) actions.at(-1).output = copy(review.output);
+    if (review?.later) actions.at(-1).later = copy(review.later);
     const out = { ok: true, passed, failures: copy(failures), review: copy(review) };
     if (!review) out.attemptsLeft = limit - attempts;
     return out;
@@ -539,8 +743,11 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
   }
 
   function adopt(set) {
-    handed = set.map(f => ({ box: f.box, path: f.path.replace(/^devices\//, ''), text: f.text }));
-    actions.push({ stage: open().id, type: 'edit', files: copy(handed) });
+    const given = set.map(f => ({ box: f.box, path: f.path.replace(/^devices\//, ''), text: f.text }));
+    actions.push({ stage: open().id, type: 'edit', files: copy(given) });
+    // the file exactly as the tools wrote it is no edit, and the tools go on writing it
+    const own = !handed && given.length === 1 && draft.panel && given[0].text === deviceYaml(draft.device, draft);
+    if (!own) handed = given;
   }
 
   async function submit({ files: set } = {}) {
@@ -548,11 +755,22 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     if (refused) return { ok: false, refused };
     if (set !== undefined) adopt(set);
     const now = open();
-    const failures = await failuresOf(now);
+    const asked = linting();
+    const failures = await failuresOf(now, asked);
     // a stage is not submitted over a changed output of an approved one
     if (outputs && approved.size) failures.push(...(await check()).failures);
     const output = outputs && !failures.length ? (await outputs(stated()))[now.id] ?? null : undefined;
-    return settle(now, failures, output);
+    // A STAGE THAT WAS REOPENED HAS APPROVED STAGES AFTER IT. They are kept, and
+    // their checks are run again on what this stage now leaves them. The review
+    // shows the answers, and an approval sends back only the ones that fail.
+    const later = [];
+    if (!failures.length) {
+      for (const s of defs.slice(defs.indexOf(now) + 1).filter(x => approved.has(x.id))) {
+        const found = await failuresOf(s, asked);
+        later.push({ stage: s.id, passed: !found.length, failures: found });
+      }
+    }
+    return settle(now, failures, output, later);
   }
 
   // THE PROTECTION OF AN APPROVED STAGE, FOR A FILE ANYONE CAN EDIT. A tool of
@@ -583,7 +801,7 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
         }
       }
     }
-    return { ok: true, passed: !failures.length, failures, approved: [...approved] };
+    return { ok: true, passed: !failures.length, failures, approved: defs.filter(s => approved.has(s.id)).map(s => s.id) };
   }
 
   function verdict({ approved: yes, notes } = {}) {
@@ -595,10 +813,13 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
       }
       approved.add(stage.id);
       if (review.output !== undefined) pinned.set(stage.id, review.output);
+      // a later stage whose checks now fail comes back to review; the rest stay approved
+      const returned = (review.later ?? []).filter(l => !l.passed).map(l => l.stage);
+      for (const id of returned) { approved.delete(id); pinned.delete(id); }
       review = null;
       attempts = 0;
-      actions.push({ stage: stage.id, type: 'verdict', approved: true });
-      return { ok: true, approved: true, next: open()?.id ?? null };
+      actions.push({ stage: stage.id, type: 'verdict', approved: true, ...(returned.length ? { returned } : {}) });
+      return { ok: true, approved: true, next: open()?.id ?? null, ...(returned.length ? { returned } : {}) };
     }
     if (typeof notes !== 'string' || !notes.trim()) {
       return { ok: false, refused: 'A verdict is an approval or notes that say what is wrong.' };
@@ -609,7 +830,42 @@ function make({ stages, lint, lintOptions, outputs, host = {} } = {}) {
     return { ok: true, approved: false, notes, stage: stage.id };
   }
 
+  // REOPENING AN APPROVED STAGE. It is the person's to do, as a verdict is: an
+  // agent has no tool for it. The stage opens again with its tools, and its
+  // output is no longer pinned. A review that was waiting on a later stage is
+  // closed, and that stage is submitted again in its turn. The stages after it
+  // that were approved stay approved.
+  function reopen(id) {
+    const stage = defs.find(s => s.id === String(id));
+    if (!stage) return { ok: false, refused: `There is no stage named ${id}. The stages are: ${defs.map(s => s.id).join(', ')}.` };
+    if (!approved.has(stage.id)) return { ok: false, refused: `${Named(stage)} is not approved, so there is nothing to reopen.` };
+    const at = open()?.id ?? null;
+    const closed = review?.stage ?? null;
+    approved.delete(stage.id);
+    pinned.delete(stage.id);
+    review = null;
+    attempts = 0;
+    actions.push({ stage: at, type: 'reopen', reopened: stage.id });
+    const kept = defs.slice(defs.indexOf(stage) + 1).filter(s => approved.has(s.id)).map(s => s.id);
+    return { ok: true, reopened: stage.id, closed, kept };
+  }
+
   const api = {
+    stages() {
+      const now = open();
+      return defs.map(s => ({ id: s.id, title: s.title,
+        state: approved.has(s.id) ? 'approved' : s !== now ? 'waiting' : review ? 'review' : 'open' }));
+    },
+    reopen,
+    // What each approved stage's review showed, for a check that has no record
+    // (`proposal_stages.py --check`). Plain JSON, with nothing of the machine in it.
+    pins() {
+      return {
+        format: 1,
+        device: draft.device ? `${draft.device.vendor}/${draft.device.name}` : null,
+        approved: Object.fromEntries(defs.filter(s => approved.has(s.id) && pinned.has(s.id)).map(s => [s.id, copy(pinned.get(s.id))])),
+      };
+    },
     stage() {
       const now = open();
       return now ? { ...copy(now), state: review ? 'review' : 'open', attempts } : null;
@@ -676,10 +932,13 @@ export async function replayRecord(record, { stages, lint, lintOptions, outputs,
     } else if (a.type === 'submit') {
       const refused = submitRefusal();
       if (refused) stop(i, refused);
-      const r = settle(open(), a.failures ?? [], a.output);
+      const r = settle(open(), a.failures ?? [], a.output, a.later);
       if (r.passed !== a.passed || !!r.review !== !!a.review) stop(i, 'the submission does not end as recorded');
     } else if (a.type === 'verdict') {
       const r = api.verdict({ approved: a.approved, notes: a.notes });
+      if (!r.ok) stop(i, r.refused);
+    } else if (a.type === 'reopen') {
+      const r = api.reopen(a.reopened);
       if (!r.ok) stop(i, r.refused);
     } else {
       stop(i, `there is no action of type ${JSON.stringify(a.type)}`);

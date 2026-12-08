@@ -44,7 +44,29 @@ const CALLS = {
       change: {face: 'front', box: {x: 0, y: 0, w: r.front.w, h: r.front.h}},
     };
   },
+  set_ears(a, r) {
+    const made = {'built-in': 'ears built into the face', separate: 'separate ears', behind: 'ears folded back behind the body', none: 'no ears'}[r.ears] ?? r.ears;
+    const shipped = (r.positions ?? []).find(p => p.default);
+    return {
+      words: [made, r.positions ? plural(r.positions.length, 'position') : null, shipped ? `shipped ${shipped.label ?? shipped.name}` : null].filter(Boolean).join(', '),
+      detail: [a.source, r.span ? `${r.span.h ?? 'full height'} mm high, from ${r.span.y ?? 0} mm above the bottom` : null].filter(Boolean).join('\n'),
+      change: null,
+    };
+  },
+  add_kit: (a, r) => ({words: [a.ref, a.supply, a.variant].filter(Boolean).join(', '), detail: kits(r), change: null}),
+  remove_kit: (a, r) => ({words: a.ref, detail: kits(r), change: null}),
+  set_cutout(a, r) {
+    const c = r.cutout;
+    return {words: `${c.id}, ${c.shape}, ${c.size[0]} x ${c.size[1]} mm at ${c.at[0]}, ${c.at[1]}`, detail: openings(r), change: {face: r.face, box: r.box}};
+  },
+  add_cutout_row: (a, r) => ({
+    words: `${r.ids.length > 1 ? `${r.ids[0]} to ${r.ids.at(-1)}` : r.ids[0]}, ${plural(r.ids.length, 'opening')} of ${a.w} x ${a.h} mm on a ${a.pitch} mm pitch`,
+    detail: openings(r), change: {face: r.face, box: r.box}}),
+  move_cutouts: (a, r) => ({words: `${r.ids.join(', ')} moved ${a.dx ?? 0} mm right, ${a.dy ?? 0} mm down`, detail: openings(r), change: {face: r.face, box: r.box}}),
+  remove_cutouts: (a, r) => ({words: r.ids.join(', '), detail: openings(r), change: null}),
 };
+const kits = r => (r.kits.length ? `${plural(r.kits.length, 'kit')} listed` : 'no kit listed');
+const openings = r => `${plural(r.count, 'opening')} on the ${r.face} face`;
 
 const failure = f => `${f.rule ?? f.check}${f.line ? ` line ${f.line}` : ''}: ${f.message}`;
 
@@ -52,7 +74,9 @@ const failure = f => `${f.rule ?? f.check}${f.line ? ` line ${f.line}` : ''}: ${
  *  words, detail, change}. `index` is the action's place in the record, which
  *  is its identity. */
 export function actionLine(action, index) {
-  const base = {index, stage: action.stage, kind: action.type};
+  // a reopening is listed with the stage it reopened, not the one that was open
+  const base = {index, stage: action.type === 'reopen' ? action.reopened : action.stage, kind: action.type};
+  if (action.type === 'reopen') return {...base, ok: true, words: 'Reopened by the person', detail: '', change: null};
   if (action.type === 'call') {
     if (!action.ok) return {...base, ok: false, words: `${action.tool} was refused`, detail: action.refused, change: null};
     const told = CALLS[action.tool]?.(action.args ?? {}, action.result);
