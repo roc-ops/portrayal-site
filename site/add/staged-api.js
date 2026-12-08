@@ -17,9 +17,17 @@
 // WHAT THE MODEL IS GIVEN comes from the stage definition, through the
 // session: the open stage's title, what it produces, its checks and its
 // instructions (the guide's section, whole), and the tools' names,
-// descriptions and schemas. This file adds one thing of its own, FRAMING: the
-// guide was written for a checkout and names shell commands, and the model is
-// told that on the page the tools do that work.
+// descriptions and schemas. The rules every connection gives its AI (where a
+// size may come from, that the person reads only the page) are the stage
+// definitions' too: session.rules(), which the relay's prompt states word for
+// word as well (ADR 0004). This file adds what is THIS connection's own,
+// FRAMING: how the page works for a model that answers in text, and that the
+// guide's shell commands are done by the page's tools here.
+//
+// THE MODEL THE PANEL NAMES IS THE ONE THAT ANSWERS. The request carries no
+// `fallbacks` and no fallback beta, so the provider never hands a declined
+// request to another model. A request its safety check declines ends with
+// stop_reason "refusal", and the page says so in the chat.
 //
 // THE REQUEST NEVER CHANGES BEHIND THE MODEL. The provider ties a model's
 // thinking to the system prompt, the tool list and every earlier message, so
@@ -44,22 +52,45 @@
 // THE KEY is sent to PROVIDER and nowhere else: this file has no other
 // address in it, and the page's Content-Security-Policy allows no other.
 
-import {rearWords} from './staged-session.js';
+import {pictured, stageFacts} from './staged-connection.js';
 
+// EVERY LITERAL THE PROVIDER READS, each with the page of Anthropic's
+// documentation it was checked against (2026-12-08). The pages are under
+// https://platform.claude.com/docs/en/.
+//
+// The endpoint: api/messages/create ("Create a Message", POST /v1/messages).
 export const PROVIDER = 'https://api.anthropic.com/v1/messages';
+// The model id: about-claude/models/overview. Claude Opus 5.5, an id with no
+// date suffix. Which model the page uses is the owner's choice, not this file's.
 export const MODEL = 'claude-opus-5-5';
+// The `anthropic-version` header: api/versioning. 2026-10-21 is the latest
+// version; api/migration-2026-10-21 lists what it refuses in a Messages
+// request (temperature, top_p, top_k; a text block with citations in a user
+// turn; a document block in an assistant turn). This file sends none of them.
 const VERSION = '2026-10-21';
-// A request the provider's safety check declines is tried again, by the
-// provider, on the model it recommends for that kind of decline.
-const BETAS = 'server-side-fallback-2026-07-01';
+// `max_tokens`: api/messages/create. Not streamed, so it stays at the size the
+// documentation suggests for a request that must finish inside one response.
 const MAX_TOKENS = 16000;
+// `output_config.effort`: build-with-claude/effort. It sits inside
+// output_config, never at the top level; `medium` is also this model's default.
 const EFFORT = 'medium';
+// `cache_control` (in post, below): build-with-claude/prompt-caching,
+// "Automatic caching". It is a TOP-LEVEL field of the request, not a field of
+// a content block: the provider puts the marker on the last block it can cache
+// and moves it forward as the conversation grows.
+const CACHE = {type: 'ephemeral'};
+// The header that lets a page call the API with the visitor's own key. It is
+// what the provider's TypeScript SDK sends for `dangerouslyAllowBrowser: true`
+// (github.com/anthropics/anthropic-sdk-typescript, src/client.ts); the
+// documentation pages above do not list it.
+const FROM_A_BROWSER = {'anthropic-dangerous-direct-browser-access': 'true'};
+// The error statuses and their types (plainError and RETRIED, below): api/errors.
 // One answer from the person may take many tool calls; this many requests
 // with no word to the person is a loop, and it is stopped.
 const MAX_REQUESTS = 40;
 const RETRIES = 2;
 
-const FRAMING = `You are building a model of a piece of network hardware for Portrayal, an open library of hardware drawings, on Portrayal's "Add a device" web page. You work with one person, usually a network engineer and not a programmer. They watch the device being drawn as you build it.
+const FRAMING = rules => `You are building a model of a piece of network hardware for Portrayal, an open library of hardware drawings, on Portrayal's "Add a device" web page. You work with one person, usually a network engineer and not a programmer. They watch the device being drawn as you build it.
 
 How the page works:
 - The device is built in stages. One stage is open at a time. The first stage reads the person's documents and names the device: nothing about the device is asked of the person on a form. The page gives you each stage's instructions when it opens, inside <stage> tags in a message marked as from the page.
@@ -69,9 +100,9 @@ How the page works:
 - Lines marked "[From the page]" are the page speaking, not the person.
 
 How to work:
-- Sizes and positions come from what the person tells you, from their documents, or from a tool's answer. Never estimate one from memory of a similar product. If you do not have a number, ask for it.
+${rules.map(r => `- ${r.says}`).join('\n')}
+- Everything you write is shown to the person in the page's chat: that is how you answer them. Millimetres unless they use something else.
 - The person's documents are read with the page's tools. A look at a page comes back as a picture, with the numbers that turn a point on the picture into pixels of the figure.
-- Everything you write is shown to the person in the page's chat. Keep it short and in plain words: what you did, with the numbers, or the one question you need answered. Millimetres unless they use something else.
 - When the person corrects something, make the change with a tool, say what changed, and submit the stage again if it was under review.`;
 
 class ProviderError extends Error {
@@ -111,6 +142,9 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
   // reload a new one starts, and is told how the page stands.
   let messages = [];
   let tools = null;         // declared at the conversation's first request, then never changed
+  // The system prompt: this connection's framing round the stage definitions'
+  // rules. Read once, so it is the same bytes in every request of the tab.
+  const system = FRAMING(session.rules().rules);
   let about = null;         // the work this conversation is about (session.view().work)
   let briefed = null;       // the stage whose instructions the model was last given
   let given = new Set();    // every stage whose instructions this conversation holds
@@ -119,16 +153,18 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
   const changed = () => { const s = state(); for (const fn of listeners) fn(s); };
 
   // ---- what the page tells the model -------------------------------------------
+  // What a stage is told of is stageFacts, which the relay's read_stage answers with too.
   function stageBrief(stage) {
     given.add(stage.id);
+    const facts = stageFacts(session, stage);
     return [
-      `<stage id="${stage.id}" title="${stage.title}">`,
-      ...(rearWords(stage) ? [rearWords(stage)] : []),
-      `This stage produces: ${stage.produces}`,
-      `The page checks, when you submit: ${stage.checks.map(c => c.says).join(' ')}`,
-      `Tools open in this stage: ${session.tools().map(t => t.name).join(', ')}`,
+      `<stage id="${facts.id}" title="${facts.title}">`,
+      ...(facts.rear ? [facts.rear] : []),
+      `This stage produces: ${facts.produces}`,
+      `The page checks, when you submit: ${facts.checks.join(' ')}`,
+      `Tools open in this stage: ${facts.tools.join(', ')}`,
       'Instructions, from the modelling guide:',
-      stage.instructions,
+      facts.instructions,
       '</stage>',
     ].join('\n');
   }
@@ -216,17 +252,14 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
           'content-type': 'application/json',
           'x-api-key': key,
           'anthropic-version': VERSION,
-          'anthropic-beta': BETAS,
-          // the provider's own switch for a request made by a page with the visitor's key
-          'anthropic-dangerous-direct-browser-access': 'true',
+          ...FROM_A_BROWSER,
         },
         body: JSON.stringify({
           model,
           max_tokens: MAX_TOKENS,
           output_config: {effort: EFFORT},
-          fallbacks: 'default',
-          cache_control: {type: 'ephemeral'},
-          system: FRAMING,
+          cache_control: CACHE,
+          system,
           tools,
           messages,
         }),
@@ -251,12 +284,14 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
     }
   }
 
+  // `usage` of a response: api/messages/create, "usage". "Total input tokens in
+  // a request is the summation of input_tokens, cache_creation_input_tokens,
+  // and cache_read_input_tokens"; the two cache counts may be null.
+  // output_tokens is the whole output, thinking included.
   function count(usage) {
-    // with a fallback, each attempt is listed and the top level is only the last
-    for (const u of usage?.iterations?.length ? usage.iterations : [usage ?? {}]) {
-      tokens.input += (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
-      tokens.output += u.output_tokens ?? 0;
-    }
+    const u = usage ?? {};
+    tokens.input += (u.input_tokens ?? 0) + (u.cache_creation_input_tokens ?? 0) + (u.cache_read_input_tokens ?? 0);
+    tokens.output += u.output_tokens ?? 0;
   }
 
   const answer = (use, value, bad = false) =>
@@ -264,13 +299,14 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
 
   // What the session answered a call, for the model. A picture in the answer
   // goes as a picture: as JSON text it would cost many tokens and show nothing.
+  // (A tool_result's content may be text and image blocks: api/messages/create,
+  // ToolResultBlockParam. An image block's source: build-with-claude/vision.)
   function called(use, r) {
-    const image = r.ok ? r.result?.image : null;
-    if (!(image?.data && image.mediaType)) return answer(use, r);
-    const {image: _, ...rest} = r.result;
+    const got = pictured(r);
+    if (!got.image) return answer(use, r);
     return {type: 'tool_result', tool_use_id: use.id, content: [
-      {type: 'text', text: JSON.stringify({ok: true, result: rest})},
-      {type: 'image', source: {type: 'base64', media_type: image.mediaType, data: image.data}},
+      {type: 'text', text: JSON.stringify({ok: true, result: got.rest})},
+      {type: 'image', source: {type: 'base64', media_type: got.image.mediaType, data: got.image.data}},
     ]};
   }
 

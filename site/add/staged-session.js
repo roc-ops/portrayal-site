@@ -33,6 +33,11 @@
 //                         agent's: a provider error, in plain words
 //   s.tools({all: true})  every tool the session can ever offer, for a
 //                         connection that has to declare its tools once
+//   s.rules(stage)        {rules: [{id, says}], rear}: what every connection
+//                         tells its AI, from the stage definitions (the kit's
+//                         agentRules). `rear` is the sentence a stage that
+//                         builds the rear adds, '' for any other. A connection
+//                         writes none of these itself (ADR 0004).
 //
 // A connection that has a chat of its own to carry (an API loop: the person's
 // words go in as user turns, the model's text comes out through say) uses next
@@ -140,16 +145,21 @@
 // stage's checks pass or its attempt limit is reached. The tool answers at
 // once and never waits for the person: the verdict arrives like a typed
 // message, through next (or wait_for_person).
-import {createStagedBuild, replayRecord} from './kit.js';
+import {agentRules, createStagedBuild, knownDevice, replayRecord, RECORD_FORMAT} from './kit.js';
 import {capitalise} from './words.js';
 import {stageActions} from './staged-actions.js';
 
+// THE NAMES OF THE TOOLS THE SESSION ADDS TO A STAGE'S, each written once: a
+// connection that names one in its own words imports it from here.
 export const SUBMIT = 'submit_stage_for_review';
+export const WAIT = 'wait_for_person';
+export const SAY = 'say';
 
-// The format of the saved work. It is the format of the kit's action record
-// (Portrayal #1998): a record an earlier version wrote would not rebuild the
-// same proposal, so work saved by one is kept aside and never replayed.
-export const DOC_FORMAT = 3;
+// The format of the saved work. It IS the format of the kit's action record
+// (Portrayal #1998), the kit's own number: a record an earlier version wrote
+// would not rebuild the same proposal, so work saved by one is kept aside and
+// never replayed.
+export const DOC_FORMAT = RECORD_FORMAT;
 
 const SUBMIT_TOOL = {
   name: SUBMIT,
@@ -166,7 +176,7 @@ export const WAIT_MS = 50000;
 
 const CHAT_TOOLS = [
   {
-    name: 'wait_for_person',
+    name: WAIT,
     description: 'Wait for the next thing from the person on the page: a message they typed, or their verdict on a '
       + 'stage review. A message may carry `pointed`: what the person clicked on the drawing to say "this one". If nothing '
       + 'has come yet the answer says so: call it again straight away. The person reads only '
@@ -174,7 +184,7 @@ const CHAT_TOOLS = [
     inputSchema: {type: 'object', additionalProperties: false, properties: {}},
   },
   {
-    name: 'say',
+    name: SAY,
     description: 'Write to the chat on the page, where the person reads it. Use it for every answer and every question.',
     inputSchema: {type: 'object', additionalProperties: false, required: ['text'],
                   properties: {text: {type: 'string', minLength: 1, description: 'What to say, in plain words.'}}},
@@ -186,15 +196,11 @@ const UNTOLD = 'the person has not been told yet that the pages you read are sen
 const HELD = 'This browser holds saved work that could not be reopened, so nothing is built until the person decides. '
   + 'They can start a new device on the page.';
 
-const fold = v => String(v ?? '').trim().toLowerCase();
-/** The library's entry for a device, {ref}, or null. `devices` is the build's
- *  devices.json list. A device is held when its folder is, or when one of the
- *  same maker and model is, whatever folder the agent chose. */
-export function knownDevice(devices, {vendor, name, manufacturer, model}) {
-  const d = devices.find(x => x.ns === vendor && x.name === name)
-    ?? devices.find(x => fold(x.manufacturer) === fold(manufacturer) && fold(x.model) === fold(model));
-  return d ? {ref: `${d.ns}/${d.name}`} : null;
-}
+// The library's entry for a device, {ref}, or null: knownDevice(devices,
+// device), where `devices` is the build's devices.json list. It is the kit's
+// own function, which a checkout answers with too, so the page and a checkout
+// stop at the same devices.
+export {knownDevice};
 
 /** A library part as the kit's `component` host answers it, {ref, size: {w, h},
  *  opening?}, or null. `components` is the build's components.json list.
@@ -209,16 +215,7 @@ export function libraryPart(components, ref) {
   return {ref, size: {w: c.size.w, h: c.size.h}, ...(o ? {opening: {at: [...o.at], size: [...o.size]}} : {})};
 }
 
-/** What a connection tells its AI about a stage that builds the rear face, or
- *  ''. The rear's stages are the front's again (Portrayal #1996): the guide's
- *  section and the tools read as before, so the AI is told which face they
- *  write now. */
-export const rearWords = stage => (stage?.face === 'rear'
-  ? 'This stage builds the rear face. The tools are the ones the front face was built with, and in this stage they write the rear. '
-    + 'Read the guide\'s section for the rear, and measure on the rear\'s own figure, never the front\'s.'
-  : '');
-
-const NOTHING_YET = {type: 'nothing-yet', say: 'Nobody has typed yet. Call wait_for_person again straight away.'};
+const NOTHING_YET = {type: 'nothing-yet', say: `Nobody has typed yet. Call ${WAIT} again straight away.`};
 
 export async function createSession({stages, lint, lintOptions, store, host = {}, waitMs = WAIT_MS}) {
   const told = {provider: false, candidate: false};
@@ -250,8 +247,8 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
     changed();
   }
   const CHAT = {
-    wait_for_person: async () => ({ok: true, result: (await next()) ?? NOTHING_YET}),
-    say: async a => {
+    [WAIT]: async () => ({ok: true, result: (await next()) ?? NOTHING_YET}),
+    [SAY]: async a => {
       if (typeof a?.text !== 'string' || !a.text.trim()) return {ok: false, refused: 'say: `text` is required: what to say, in plain words.'};
       say(a.text);
       return {ok: true, result: 'said'};
@@ -472,6 +469,10 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
     },
     next,
     say,
+    // What every connection tells its AI, and the rear's sentence for a stage
+    // that builds the rear (Portrayal #1996: the rear's stages are the
+    // front's again, so the AI is told which face the tools write now).
+    rules: (stage = null) => agentRules(stages, stage),
     note(text) { chat.push({from: 'page', text: String(text)}); changed(); },
     person(text) {
       // what they pointed at goes with this message, and is used up by it

@@ -4791,6 +4791,28 @@ def check_add_staged(page, base):
             or ["candidate", "Shared candidate: acme/osfp-xd@1, in place of osfp-xd. A maintainer may redraw it."] not in owed \
             or ["standard", "New standard needed: osfp-xd."] not in owed:
         bad.append(f"staged: a clean proposal's submit panel reads {page.text_content('#stagedSubmitSays')!r} and lists {owed}")
+    # WHAT THE VISITOR TYPED IS LEFT OUT UNLESS THEY ASK. The zip goes on a
+    # public issue. With the box unticked the zip has no chat.json, and the
+    # page and the request both say the chat is left out; ticked, it travels,
+    # and both say so.
+    def request_notes():
+        return urllib.parse.parse_qs(urllib.parse.urlsplit(page.get_attribute("#stagedRequest", "href") or "").query).get("notes", [""])[0]
+    left_out = "What was typed in the chat on the page is left out."
+    if page.is_checked("#stagedIncludeChat") or left_out not in page.text_content("#stagedSubmitHow") or left_out not in request_notes():
+        bad.append(f"staged: the chat is not left out by default, or the page does not say so: {page.text_content('#stagedSubmitHow')!r}")
+    with page.expect_download(timeout=READY_MS) as bare_zip:
+        page.click("#stagedDownload")
+    bare_bytes = pathlib.Path(bare_zip.value.path()).read_bytes()
+    with zipfile.ZipFile(io.BytesIO(bare_bytes)) as z:
+        bare = {n: z.read(n).decode() for n in z.namelist()}
+    typed = page.evaluate("() => window.addStaged.session.view().chat.filter(c => c.from === 'person').map(c => c.text)")
+    if "chat.json" in bare or json.loads(bare["submission.json"]).get("chat") is not False or left_out not in bare["SUBMISSION.md"] \
+            or not typed or any(t in "".join(v for n, v in bare.items() if n != "record.json") for t in typed):
+        bad.append(f"staged: a zip downloaded with the box unticked holds the chat, or does not say it is left out: {sorted(bare)}")
+    page.check("#stagedIncludeChat")
+    included = "It also holds what was typed in the chat on the page"
+    if included not in page.text_content("#stagedSubmitHow") or included not in request_notes():
+        bad.append(f"staged: with the box ticked the page or the request does not say the chat is included: {page.text_content('#stagedSubmitHow')!r}")
     with page.expect_download(timeout=READY_MS) as got_zip:
         page.click("#stagedDownload")
     if got_zip.value.suggested_filename != "acme-sw-48-proposal.zip":
@@ -4857,6 +4879,7 @@ def check_add_staged(page, base):
         again = other.evaluate("() => [window.addStaged.session.record(), window.addStaged.session.view().files.map(f => f.text), window.addStaged.session.view().chat.length]")
         if again[0] != live[0] or again[1] != live[1] or again[2] < 5:
             bad.append("staged: the reopened work is not the same record, the same files and the same chat")
+        other.check("#stagedIncludeChat")      # the zip it came from held the chat, so the one compared with it does too
         if "add them again" not in other.text_content("#stagedOpenSays") or other.get_attribute("#stagedSources", "data-count") != "0":
             bad.append(f"staged: the reopened work does not say its documents are not in a download: {other.text_content('#stagedOpenSays')!r}")
         # the model is drawn there with no document: the proposal was rebuilt from the record alone
@@ -4868,6 +4891,13 @@ def check_add_staged(page, base):
         differ = sorted(n for n in want if rebuilt.get(n) != zipped[n])
         if differ:
             bad.append(f"staged: the work reopened from its zip downloads a different {differ}")
+        # the zip with no chat reopens too: the same record and files, and an empty chat that the page explains
+        other.set_input_files("#stagedOpen", {"name": "acme-sw-48-proposal.zip", "mimeType": "application/zip", "buffer": bare_bytes})
+        other.wait_for_function("() => window.addStaged.session.view().chat.length === 0", timeout=READY_MS)
+        other.wait_for_selector("#stagedSubmit[data-state='clean']", timeout=READY_MS)
+        bare_again = other.evaluate("() => [window.addStaged.session.record(), window.addStaged.session.view().files.map(f => f.text)]")
+        if bare_again != live or "did not include the chat" not in other.text_content("#stagedOpenSays"):
+            bad.append(f"staged: a zip with no chat does not reopen to the same work, or the page does not say why the chat is empty: {other.text_content('#stagedOpenSays')!r}")
     finally:
         other_context.close()
 

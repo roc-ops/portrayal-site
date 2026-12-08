@@ -42,7 +42,8 @@ const link = createRelayLink({
 });
 
 // ---- the panel -----------------------------------------------------------------
-const command = claudeCommand({origin: location.origin, url: here});
+// the rules every connection gives its AI are the stage definitions', through the session
+const command = claudeCommand({origin: location.origin, url: here, rules: session.rules().rules});
 const box = el('input', {type: 'checkbox', id: 'stagedRelayOn'});
 const says = el('p', {class: 'staged-relay-says', id: 'stagedRelaySays', role: 'status'});
 const copy = el('button', {type: 'button', class: 'staged-button', id: 'stagedRelayCopy', text: 'Copy the command'});

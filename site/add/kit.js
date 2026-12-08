@@ -52,6 +52,14 @@ export const createStagedBuild = kit.createStagedBuild;
 export const replayRecord = kit.replayRecord;
 // Why a record is not one this kit replays, as a sentence, or null (Portrayal #1998).
 export const recordRefusal = kit.recordRefusal;
+// FACTS THE KIT STATES ONCE, for the page and a checkout alike, so nothing
+// here retypes them: the format of the action record, the wording of a
+// citation, when the library already holds a device, and the rules every
+// agent connection gives its AI (the stage definitions' `agent`, ADR 0004).
+export const RECORD_FORMAT = kit.RECORD_FORMAT;
+export const citedAt = kit.citedAt;
+export const knownDevice = kit.knownDevice;
+export const agentRules = kit.agentRules;
 
 // What a stage review shows (Portrayal #1993, #1995): reviewContent({review,
 // files, render, sources}) is the kit's own, the code a checkout's local

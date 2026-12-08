@@ -39,6 +39,17 @@ export function zipName(files) {
 export const FORM_FIELDS = ['device', 'sources', 'intent', 'notes'];
 export const INTENT = 'I built a proposal on portrayal.dev and attach its zip';
 
+// WHAT THE ZIP HOLDS, in the one sentence the page, SUBMISSION.md and the
+// request all use. The request is a public issue, so the visitor is told
+// before they download, and a maintainer is told what they were sent. `chat`
+// is the visitor's tick box: what they typed in the chat is left out unless
+// they ask for it. The notes they gave in a stage review are part of the
+// action record, and the sentence says so either way.
+export const zipHolds = ({chat = false} = {}) => 'It holds the proposal, the action record, '
+  + 'the stage reviews with the notes given in them, and the citations, and no vendor document. '
+  + (chat ? 'It also holds what was typed in the chat on the page, which the sender chose to include.'
+    : 'What was typed in the chat on the page is left out.');
+
 // A link has to stay a link: GitHub refuses a very long one, and a browser may
 // cut it. What does not fit is in SUBMISSION.md, in the zip.
 const NOTES_ROOM = 2400;
@@ -61,8 +72,7 @@ export function requestUrl({submission: sub, zip}) {
   ].filter(Boolean).join('\n');
   const head = `A proposal built in stages on portrayal.dev/add${lib}. `
     + `Finished as ${clean ? 'modelled: a clean proposal' : `${sub.finished.maturity ?? 'draft'}: not a clean proposal`}.`;
-  const attach = `Attach ${zip} to this issue: drag it into this box. It holds the proposal, the action record, `
-    + 'the stage reviews and the citations, and no vendor document.';
+  const attach = `Attach ${zip} to this issue: drag it into this box. ${zipHolds({chat: sub.chat === true})}`;
   const rest = 'The rest is in SUBMISSION.md, in the zip.';
   const body = owed.length > NOTES_ROOM ? `${owed.slice(0, NOTES_ROOM).replace(/\s+\S*$/, '')} … ${rest}` : owed;
   const q = new URLSearchParams({

@@ -7,7 +7,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createSession} from '../../site/add/staged-session.js';
-import {aiStatus, createApiConnection, keyStore, PROVIDER} from '../../site/add/staged-api.js';
+import {aiStatus, createApiConnection, keyStore, MODEL, PROVIDER} from '../../site/add/staged-api.js';
 import {STAGES, SHEET, DEVICE, LOOK, host, sourced, fronted} from './staged-work.mjs';
 
 const PANEL = {width: 440, height: 43.6, depth: 300, ru: 1, source: 'The person said so'};
@@ -85,8 +85,14 @@ test('a typed message goes to the provider with the key, the stage\'s instructio
   assert.equal(first.url, 'https://api.anthropic.com/v1/messages');
   assert.equal(first.headers['x-api-key'], KEY);
   assert.equal(first.headers['anthropic-dangerous-direct-browser-access'], 'true');
-  assert.ok(first.headers['anthropic-version']);
+  assert.equal(first.headers['anthropic-version'], '2026-10-21');
   assert.equal(first.body.model, 'claude-opus-5-5');
+  // THE MODEL THE PANEL NAMES IS THE ONE THAT ANSWERS: nothing in the request lets the provider hand it to another
+  assert.equal(first.body.model, MODEL);
+  assert.equal(first.headers['anthropic-beta'], undefined);
+  assert.equal('fallbacks' in first.body, false);
+  // the conversation so far is cached by the provider's automatic marker, which sits on the request itself
+  assert.deepEqual(first.body.cache_control, {type: 'ephemeral'});
 
   // the tools are the stage definition's, in the provider's shape
   const panel = STAGES.stages.find(st => st.id === 'panel');
@@ -106,6 +112,9 @@ test('a typed message goes to the provider with the key, the stage\'s instructio
   // and the model is told the guide's shell commands are the page's tools here
   assert.match(first.body.system, /commands/);
   assert.match(first.body.system, /tools/);
+  // the rules every connection gives its AI are the stage definitions' own, word for word
+  assert.equal(STAGES.agent.rules.length, 2);
+  for (const rule of STAGES.agent.rules) assert.ok(first.body.system.includes(rule.says), `the system prompt states the ${rule.id} rule`);
 
   // the second request carries the model's turn back unchanged, then the tool's answer
   assert.deepEqual(second.body.messages[1], {role: 'assistant', content: [{type: 'thinking', thinking: '', signature: 'sig1'}, text('I will set the panel.'), use('tu_1', 'set_panel', PANEL)]});
@@ -218,12 +227,11 @@ test('a stage review\'s notes reach the model as a spoken correction, and what t
   assert.ok(requests[0].body.tools.some(x => x.name === 'underlay_measure'));
 });
 
-test('a running token count adds up every request, cached input and a fallback\'s attempts included', async t => {
+test('a running token count adds up every request, cached input included', async t => {
   const {session, connection, chat} = await open([
     {usage: {input_tokens: 1000, output_tokens: 50}, stop_reason: 'tool_use', content: [use('tu_1', 'set_panel', PANEL)]},
     {usage: {input_tokens: 20, cache_creation_input_tokens: 300, cache_read_input_tokens: 1000, output_tokens: 30}, content: [text('Done.')]},
-    {usage: {input_tokens: 7, output_tokens: 7, iterations: [{type: 'message', input_tokens: 2000, output_tokens: 0}, {type: 'fallback_message', input_tokens: 2100, output_tokens: 40}]},
-     content: [{type: 'fallback', from: {model: 'claude-opus-5-5'}, to: {model: 'claude-opus-5'}}, text('Yes.')]},
+    {usage: {input_tokens: 7, cache_creation_input_tokens: null, cache_read_input_tokens: 2000, output_tokens: 40}, content: [text('Yes.')]},
   ]);
   t.after(() => connection.stop());
   const seen = [];
@@ -237,7 +245,8 @@ test('a running token count adds up every request, cached input and a fallback\'
   assert.ok(seen.some(s => s.tokens.input === 1000 && s.tokens.output === 50), 'the count moves after each request, not only at the end');
   session.person('Is that right?');
   await until('the second answer', () => chat().at(-1)[1] === 'Yes.' && !connection.state().busy);
-  assert.deepEqual(connection.state().tokens, {input: 6420, output: 120});
+  // a count the provider leaves null is nothing; the total input is the three input counts added up
+  assert.deepEqual(connection.state().tokens, {input: 4327, output: 120});
 });
 
 test('with no key nothing is sent, and what was typed waits for one', async t => {

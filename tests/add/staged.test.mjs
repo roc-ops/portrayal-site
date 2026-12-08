@@ -7,7 +7,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {createSession, knownDevice, libraryPart} from '../../site/add/staged-session.js';
+import {createSession, knownDevice, libraryPart, DOC_FORMAT, SAY, SUBMIT, WAIT} from '../../site/add/staged-session.js';
+import * as kit from '../../vendor/proposal.js';
 import {actionLine} from '../../site/add/staged-actions.js';
 
 const STAGES = JSON.parse(readFileSync(new URL('../../assets/dist/proposal/stages.json', import.meta.url), 'utf8'));
@@ -102,6 +103,20 @@ test('a device the library already holds is told to the person, who may carry on
   const r = await modular.call('submit_stage_for_review', {});
   assert.equal(r.result.review, 'not open', 'the panel stage cannot be reached');
   assert.equal(modular.view().files.length, 0);
+});
+
+test('the page takes the kit\'s facts from the kit: the record format, the library match and the agent rules', async () => {
+  // the saved work is in the format of the kit's action record, by reference and not by a second number
+  assert.equal(DOC_FORMAT, kit.RECORD_FORMAT);
+  // "already in the library" is the kit's own function, so a checkout stops at the same devices
+  assert.equal(knownDevice, kit.knownDevice);
+  // the rules both connections state, and the rear's sentence in a rear stage only
+  const s = await open();
+  assert.deepEqual(s.rules(), {rules: STAGES.agent.rules, rear: ''});
+  assert.equal(s.rules({face: 'rear'}).rear, STAGES.agent.rear);
+  // the chat tools are named once
+  assert.deepEqual(s.tools({chat: true}).slice(0, 2).map(t => t.name), [WAIT, SAY]);
+  assert.equal(s.tools({all: true}).at(-1).name, SUBMIT);
 });
 
 test('the library is searched by the folder the agent chose and by the maker and model as printed', async () => {

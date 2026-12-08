@@ -3,7 +3,8 @@
 // DOM and no zip library, so tests/add/ holds it under Node. The page writes
 // the entries with zip.js and reads a zip back with it.
 //
-//   workEntries({view, record, library})  [{name, text}], the zip's entries
+//   workEntries({view, record, library, chat})
+//                                         [{name, text}], the zip's entries
 //   readWork(entries)                     {ok: true, work: {record, chat}} for
 //                                         session.openWork, or {ok: false,
 //                                         refused: '<a sentence>'}
@@ -14,7 +15,11 @@
 //   record.json       the kit's action record: every tool call, every stage
 //                     review and every verdict. Replaying it rebuilds the
 //                     proposal with no model (`stage.mjs replay` in a checkout).
-//   chat.json         what was said on the page, for reopening the work
+//   chat.json         what was said on the page, ONLY WHEN THE VISITOR ASKS
+//                     (`chat: true`, the page's tick box). The zip is attached
+//                     to a public issue, so by default what the visitor typed
+//                     stays in their browser. A work reopens with or without
+//                     it: without, at the same stage with an empty chat.
 //   submission.json   what the page says about the proposal, for a program
 //   SUBMISSION.md     the same, for a maintainer to read first
 //
@@ -25,20 +30,22 @@
 // THE ZIP SAYS ITS FORMATS. submission.json has `format`, this file's, and
 // `record`, the action record's. A page that reads another refuses the zip in
 // words and never replays it into a different proposal.
-import {zipEntries} from './request.js';
-import {recordRefusal} from './kit.js';
+import {zipEntries, zipHolds} from './request.js';
+import {citedAt, recordRefusal} from './kit.js';
 
 export const SUBMISSION_FORMAT = 1;
 
 const json = v => `${JSON.stringify(v, null, 1)}\n`;
 
 /** What the page says about the proposal: submission.json. */
-export function submission({view, record, library = null}) {
+export function submission({view, record, library = null, chat = false}) {
   const d = record.device;
   const f = view.finished;
   return {
     format: SUBMISSION_FORMAT,
     record: record.format,
+    // whether the zip holds chat.json: the visitor's choice, said to whoever reads the zip
+    chat: chat === true,
     library: library ? {date: library.date, commit: library.commit} : null,
     device: d ? {vendor: d.vendor, name: d.name, manufacturer: d.manufacturer, model: d.model} : null,
     // the stage the work is at; null once every stage is approved
@@ -115,7 +122,8 @@ function finishedWords(sub) {
   return `Finished as **${sub.finished.maturity ?? 'draft'}**: not a clean proposal.`;
 }
 
-const at = x => `${code(x.document)}, page ${x.page}${x.where ? `, ${x.where}` : ''}`;
+// the kit's wording of a citation, with the file name marked up for Markdown
+const at = x => citedAt(x, code);
 const span = m => `${m.mm} mm (${m.a.x}, ${m.a.y} to ${m.b.x}, ${m.b.y})`;
 function figureWords(g) {
   const head = `${g.face}: ${g.figure ? `${g.figure}, ` : ''}${code(g.document)}, page ${g.page}, ${g.view}.`;
@@ -132,6 +140,8 @@ export function submissionText(sub) {
     `# ${name}: a proposal from portrayal.dev's Add a device page`,
     '',
     finishedWords(sub),
+    '',
+    `About this zip: ${zipHolds({chat: sub.chat})}`,
     '',
     ...section('Missing', sub.finished.missing),
     ...section('Faces not checked against a drawing', sub.unchecked.map(u => `${u.face}: ${u.says}`)),
@@ -151,12 +161,12 @@ export function submissionText(sub) {
 }
 
 /** The whole work as zip entries, [{name, text}], in name order. */
-export function workEntries({view, record, library = null}) {
-  const sub = submission({view, record, library});
+export function workEntries({view, record, library = null, chat = false}) {
+  const sub = submission({view, record, library, chat});
   return [
     ...zipEntries(view.files),
     {name: 'record.json', text: json(record)},
-    {name: 'chat.json', text: json(view.chat)},
+    ...(sub.chat ? [{name: 'chat.json', text: json(view.chat)}] : []),
     {name: 'submission.json', text: json(sub)},
     {name: 'SUBMISSION.md', text: submissionText(sub)},
   ].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
@@ -171,7 +181,8 @@ const parsed = (entries, name) => {
 };
 
 /** A downloaded work, from its zip's entries: {ok: true, work: {record, chat}},
- *  or {ok: false, refused} with a sentence for the person. A zip of another
+ *  or {ok: false, refused} with a sentence for the person. `chat` is [] for a
+ *  zip that was downloaded without it, which is the default. A zip of another
  *  format is refused here, before anything is replayed. */
 export function readWork(entries) {
   const no = refused => ({ok: false, refused});

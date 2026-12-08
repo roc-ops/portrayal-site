@@ -34,8 +34,15 @@
 // AI has gone instead of guessing from silence.
 //
 // THE WIRE is the relay's browser protocol, as @mcp-b/webmcp-local-relay 5.1.0
-// speaks it (the version relay.js names in the command, so the two cannot
-// drift apart unseen), in JSON text frames under the subprotocol webmcp.v1:
+// speaks it, in JSON text frames under the subprotocol webmcp.v1. It is
+// WRITTEN OUT HERE, by hand, from that version: nothing generates it, so this
+// file and the relay CAN drift apart. What catches it is a test
+// (tests/add/relay-link.test.mjs): WIRE below lists the version, every frame
+// type and every field this file relies on, and the test reads the vendored
+// relay client (vendor/mcp-b/widget.html, which speaks the same protocol) and
+// vendor/mcp-b/VERSION, and fails when one of them is no longer there. The
+// command relay.js writes starts that same vendored version. Re-vendoring
+// another relay means reading its wire again and updating WIRE.
 //   relay to page   server-hello {service, version}    on connect
 //                   hello/accepted | hello/rejected    its answer to hello
 //                   invoke {callId, toolName, args}
@@ -50,11 +57,24 @@
 // The relay gives up on an invoke after 65 seconds. wait_for_person answers
 // "nothing yet" after 50 (staged-session.js WAIT_MS), so a silence costs the
 // AI one more call and never an error.
-import {SUBMIT, rearWords} from './staged-session.js';
+import {SAY, SUBMIT, WAIT} from './staged-session.js';
+import {pictured, stageFacts} from './staged-connection.js';
 import {rejectedText, relayConfig} from '../agent/relay.js';
 
 export const RELAY_URL = 'ws://127.0.0.1:9333';   // the relay's default port; add.html's connect-src names the same address
-const PROTOCOL = 'webmcp.v1';
+// The wire this file speaks, as data: the relay version it was read from, and
+// each frame type with the fields of it this file reads or writes. The code
+// below takes the names it can from here, and the test holds the rest of it
+// against the vendored relay.
+export const WIRE = Object.freeze({
+  relay: '5.1.0',
+  protocol: 'webmcp.v1',
+  service: 'webmcp-local-relay',
+  serviceVersion: 1,
+  fromRelay: {'server-hello': ['service', 'version'], 'hello/accepted': [], 'hello/rejected': [], invoke: ['callId', 'toolName', 'args'], ping: []},
+  toRelay: {hello: ['tabId', 'origin', 'url', 'title'], 'tools/list': ['tools'], result: ['callId', 'result', 'isError', 'content'], pong: []},
+});
+const PROTOCOL = WIRE.protocol;
 // How long after a failed or closed socket the page tries again.
 export const RETRY_MS = 5000;
 // A socket that opened and has not said server-hello by now is some other program's.
@@ -92,26 +112,36 @@ const SAYS = {
 // written, so neither may hold a single quote. (Windows PowerShell strips the
 // JSON's double quotes on the way to a program: there the command wants WSL or
 // Git Bash.)
-const PROMPT = url => [
+//
+// WHAT THE PROMPT SAYS OF ITS OWN is how THIS connection loops and answers:
+// list the tools, wait, answer with the say tool, never end the turn. The
+// rules every connection gives its AI (sizes come from the person, the
+// documents or a tool; the person reads only the page) are not written here:
+// `rules` is the stage definitions' own list, session.rules().rules, and the
+// API connection's system prompt states the same sentences (ADR 0004).
+const PROMPT = (url, rules) => [
   'You are connected to the Portrayal Add a device page through the portrayal MCP server.',
   'The person is at that page. They type there and read only there: they never see this chat.',
-  'First call webmcp_list_tools. If it does not list wait_for_person, call it again every few seconds for up to five minutes: the page finds the relay a few seconds after the relay starts.',
-  `Then loop for as long as you can: call wait_for_person; do what the person asks with the page tools; answer only with the say tool; call wait_for_person again.`,
+  `First call webmcp_list_tools. If it does not list ${WAIT}, call it again every few seconds for up to five minutes: the page finds the relay a few seconds after the relay starts.`,
+  `Then loop for as long as you can: call ${WAIT}; do what the person asks with the page tools; answer only with the ${SAY} tool; call ${WAIT} again.`,
   `Call ${READ_STAGE} before you build anything, after every approved stage and after any tool call fails, and follow the instructions it returns.`,
-  `Take every size and position from a tool result or from what the person says, never from a guess.`,
-  `When the open stage is built, call ${SUBMIT}, then wait_for_person for the verdict of the person. Only the page opens a stage review and only the person approves one.`,
-  'When wait_for_person answers nothing-yet, call it again at once and do nothing else in between.',
-  'A tool call the page refuses is not open now: read why, and tell the person with say if they asked for it.',
+  ...rules.map(r => r.says),
+  `When the open stage is built, call ${SUBMIT}, then ${WAIT} for the verdict of the person. Only the page opens a stage review and only the person approves one.`,
+  `When ${WAIT} answers nothing-yet, call it again at once and do nothing else in between.`,
+  `A tool call the page refuses is not open now: read why, and tell the person with ${SAY} if they asked for it.`,
   'If a tool call fails or the tools are gone, the page was reloaded: call webmcp_list_tools again and carry on.',
   'Never end your turn while the page is reachable. Stop only if the person types goodbye.',
   `The page is ${url}`,
 ].join(' ');
 
-export function claudeCommand({origin, url}) {
+/** The one command. `rules` is session.rules().rules, the rules every
+ *  connection gives its AI, from the stage definitions. */
+export function claudeCommand({origin, url, rules}) {
+  if (!Array.isArray(rules) || !rules.length) throw new TypeError('claudeCommand: give rules, the stage definitions\' rules for an AI (session.rules().rules)');
   const config = JSON.stringify(JSON.parse(relayConfig(origin)));
   const server = Object.keys(JSON.parse(config).mcpServers)[0];
-  const line = `claude -p '${PROMPT(url)}' --mcp-config '${config}' --strict-mcp-config --allowedTools mcp__${server}`;
-  if (line.split("'").length !== 5) throw new Error('claudeCommand: the prompt or the address holds a single quote');
+  const line = `claude -p '${PROMPT(url, rules)}' --mcp-config '${config}' --strict-mcp-config --allowedTools mcp__${server}`;
+  if (line.split("'").length !== 5) throw new Error('claudeCommand: the prompt, a rule or the address holds a single quote');
   return line;
 }
 
@@ -145,34 +175,32 @@ export function createRelayLink({session, socket, timers, page, onState = () => 
   };
 
   // The stage's words are the stage definitions', as the session holds them:
-  // this page writes none of its own (spec #1984, ADR 0004).
+  // this page writes none of its own (spec #1984, ADR 0004). What a stage is
+  // told of is stageFacts, which the API connection briefs its model from too.
   function readStage() {
     const view = session.view();
-    const names = session.tools().map(t => t.name);
     const st = view.stage;
-    if (!st) return {stage: null, tools: names, review: 'not open', say: 'Every stage is approved. Nothing is left to build here.'};
+    if (!st) return {stage: null, tools: session.tools().map(t => t.name), review: 'not open', say: 'Every stage is approved. Nothing is left to build here.'};
+    // a stage of a side run says which part it builds (Portrayal #1997), and a rear stage that it builds the rear (#1996)
+    const {tools, rear, ...stage} = stageFacts(session, st);
     return {
-      // a stage of a side run says which part it builds (Portrayal #1997), and a rear stage that it builds the rear (#1996)
-      stage: {id: st.id, ...(st.part ? {part: st.part} : {}), ...(st.face === 'rear' ? {face: 'rear'} : {}), title: st.title, produces: st.produces,
-              instructions: st.instructions, checks: st.checks.map(c => c.says)},
-      tools: names,
+      stage,
+      tools,
       review: view.review ? 'open' : 'not open',
       say: (st.part ? `This stage is of the part ${st.part}, which is built in a side run. ` : '')
         + (view.review ? 'The stage review is open. The person answers it on the page: wait for their verdict.'
-          : `${rearWords(st) ? `${rearWords(st)} ` : ''}Build this stage with its tools, then call ${SUBMIT}.`),
+          : `${rear ? `${rear} ` : ''}Build this stage with its tools, then call ${SUBMIT}.`),
     };
   }
 
   // What the session answered, as MCP content. A picture goes as a picture.
   function content(r) {
-    if (!r.ok) return [{type: 'text', text: JSON.stringify({refused: r.refused})}];
-    const image = r.result?.image;
-    if (!(image?.data && image.mediaType)) return [{type: 'text', text: JSON.stringify(r.result)}];
-    const {image: _, ...rest} = r.result;
-    return [{type: 'text', text: JSON.stringify(rest)}, {type: 'image', data: image.data, mimeType: image.mediaType}];
+    const got = pictured(r);
+    if (!got.ok) return [{type: 'text', text: JSON.stringify({refused: got.refused})}];
+    return [{type: 'text', text: JSON.stringify(got.rest)},
+      ...(got.image ? [{type: 'image', data: got.image.data, mimeType: got.image.mediaType}] : [])];
   }
 
-  const WAIT = 'wait_for_person';
   async function call(name, args) {
     if (name === READ_STAGE) return {ok: true, result: readStage()};
     if (name === WAIT && kept.length) return {ok: true, result: kept.shift()};
@@ -210,7 +238,7 @@ export function createRelayLink({session, socket, timers, page, onState = () => 
     if (from !== ws) return;
     let m;
     try { m = JSON.parse(String(data)); } catch { return; }
-    if (m?.type === 'server-hello' && m.service === 'webmcp-local-relay' && m.version === 1) {
+    if (m?.type === 'server-hello' && m.service === WIRE.service && m.version === WIRE.serviceVersion) {
       timers.clear(hello);
       send({type: 'hello', tabId: page.tabId, origin: page.origin, url: page.url, title: page.title});
     } else if (m?.type === 'hello/accepted') {
