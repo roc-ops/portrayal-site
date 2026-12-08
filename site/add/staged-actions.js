@@ -86,7 +86,29 @@ const CALLS = {
       change: null,
     };
   },
-  add_candidate: (a, r) => ({words: `${r.ref}, in place of ${r.for}`, detail: r.marks.join(', '), change: null}),
+  // a part the library lacks, built in a side run (Portrayal #1997). Its boxes
+  // are in the part's own millimetres, so nothing is outlined on the face.
+  build_component: (a, r) => ({words: `${r.part}, a ${r.for ? `shared candidate in place of ${r.for}` : 'new vendor component'}`,
+                               detail: (r.marks ?? []).join(', '), change: null}),
+  drop_component: (a, r) => ({words: `${r.dropped} is not built`, detail: a.reason ?? '', change: null}),
+  set_part_body(a, r) {
+    const b = r.body;
+    return {words: `${b.class}, ${b.w} x ${b.h} mm${b.d !== undefined ? `, ${b.d} mm deep` : ''}, ${b.kind === 'module' ? 'seats in a bay' : 'is placed'}`,
+            detail: `${b.source} (${b.confidence})`, change: null};
+  },
+  set_part_element(a, r) {
+    const e = r.element;
+    return {words: `${e.id}${e.class ? `, ${e.class}` : ''}, ${e.size[0]} x ${e.size[1]} mm at ${e.at[0]}, ${e.at[1]}`, detail: plural(r.elements.length, 'element'), change: null};
+  },
+  remove_part_elements: (a, r) => ({words: r.ids.join(', '), detail: plural(r.elements.length, 'element'), change: null}),
+  draw_part_shape(a, r) {
+    const x = r.shape;
+    return {words: `${x.id}, ${x.shape === 'path' ? 'a path' : `${x.shape}, ${x.size[0]} x ${x.size[1]} mm`} at ${x.at[0]}, ${x.at[1]}`, detail: drawn(r), change: null};
+  },
+  print_part_text: (a, r) => ({words: `${r.text.id}, ${JSON.stringify(r.text.text)} at ${r.text.at[0]}, ${r.text.at[1]}`, detail: drawn(r), change: null}),
+  move_part_drawing: (a, r) => ({words: `${r.ids.join(', ')} moved ${a.dx ?? 0} mm right, ${a.dy ?? 0} mm down`, detail: drawn(r), change: null}),
+  remove_part_drawing: (a, r) => ({words: r.ids.join(', '), detail: drawn(r), change: null}),
+  plain_part_face: (a, r) => ({words: 'the face is a plain plate', detail: r.reason ?? '', change: null}),
   set_group(a, r) {
     const g = r.group;
     return {words: `${g.id}, ${g.term}, ${g.role}, numbered from ${g['index-origin']}`, detail: g.description ?? '', change: null};
@@ -122,6 +144,7 @@ const span = (ids, two = ' to ') => (ids.length > 2 ? `${ids[0]} to ${ids.at(-1)
 const outlined = r => (r.box ? {face: r.face, box: r.box} : null);
 const printing = r => `${plural(r.count, 'legend')}${r.count === 1 ? ' or mark' : ' and marks'} on the ${r.face} face`;
 const placed = r => `${plural(r.count, 'part')} on the ${r.face} face`;
+const drawn = r => `${plural(r.count, 'shape')}${r.count === 1 ? ' or text' : ' and texts'} on the part`;
 const marks = (r, ref) => r.lines.find(l => l.ref === ref)?.marks.join(', ') ?? 'shared candidate';
 const kits = r => (r.kits.length ? `${plural(r.kits.length, 'kit')} listed` : 'no kit listed');
 const openings = r => `${plural(r.count, 'opening')} on the ${r.face} face`;
@@ -150,6 +173,7 @@ export function actionLine(action, index) {
   return {...base, ok: !!action.approved, words: action.approved ? 'Approved' : 'Not approved', detail: action.notes ?? '', change: null};
 }
 
-/** The lines of one stage's actions, in the order they happened. */
-export const stageActions = (record, stage) =>
-  record.actions.map(actionLine).filter(a => a.stage === stage);
+/** The lines of one stage's actions, in the order they happened. `part` is the
+ *  ref of the part a side run builds: its stages list that part's actions. */
+export const stageActions = (record, stage, part = null) =>
+  record.actions.map(actionLine).filter((a, i) => a.stage === stage && (!part || record.actions[i].part === part));
