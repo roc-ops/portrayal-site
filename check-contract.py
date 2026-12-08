@@ -2074,7 +2074,7 @@ check(_wr["assets"].get("directory") == "./public" and re.search(r"^/public/$", 
 # NOTHING THAT IS NOT THE SITE: the root carries prototypes, harness pages,
 # check scripts, tools and design docs beside the pages.
 _PRIVATE = re.compile(r"^(prototypes|tests|tools|docs|hooks|upstream-work|coming-soon|publish|\.github|\.superpowers)/"
-                      r"|^[^/]+\.(py|sh|md|jsonc)$|^(marks-harness|viewer3d-harness|compare|schematic)\.html$")
+                      r"|^[^/]+\.(py|sh|md|jsonc)$|^(marks-harness|viewer3d-harness|underlay-harness|compare|schematic)\.html$")
 # A page's Markdown copy (index.md beside index.html) is the page, not a doc.
 _private = [d for d in _srv if _PRIVATE.search(d) and not (d.endswith(".md") and d[:-3] + ".html" in _srv)]
 check(not _private, "the build serves no prototype, harness, check script, tool or doc", f"{_private[:8]}")
@@ -3099,7 +3099,7 @@ _first_faults = [m for bad, m in [
                      "add the page to PAGES, or name it in _FIRST_NOT_SWEPT with the reason"),
     (_first_gone, f"{_first_gone} named in PAGES or _FIRST_NOT_SWEPT but not on disk: remove the name"),
     (_first_unread, f"{_first_unread} read as empty"),
-    (len(_first_read) != 21, f"{len(_first_read)} pages read, 21 expected: a page was added or removed - bump the count here"),
+    (len(_first_read) != 22, f"{len(_first_read)} pages read, 22 expected: a page was added or removed - bump the count here"),
     (_first_found != sorted(_FIRST_PAGES) or len(_first_found) != 9,
      f"the pages that open on a device are not the 9 named: new {sorted(set(_first_found) - set(_FIRST_PAGES))}, "
      f"gone {sorted(set(_FIRST_PAGES) - set(_first_found))}. A new page: have it ask site/featured.js, add it to "

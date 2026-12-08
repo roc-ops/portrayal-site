@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<!-- The file a visitor opens here is read in this tab. This policy is the
+     browser's own refusal to send it anywhere but back to this site's static
+     files; check_add_underlay holds that the page asks for nothing else. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline'; img-src 'self' blob: data:; font-src 'self' blob: data:; worker-src 'self' blob:; connect-src 'self'; form-action 'none'">
+<title>Portrayal — source underlay harness</title>
+<link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
+<!--
+  A bench for the source underlay (Portrayal #1987), standing in for the Add a
+  device page until it shows one. Open a PDF or an image, pick a page, and make
+  the calls an agent will make: set a scale from features of known size, prove
+  it, measure, run the orthographic check, shift and rescale. Not deployed.
+-->
+<style>
+  :root { --bg:#16181b; --panel:#1c2024; --line:#2b3035; --ink:#d7dbdf; --dim:#8d939a; --bad:#ef4444; --ok:#22c55e; --warn:#f59e0b; }
+  * { box-sizing: border-box; }
+  body { margin:0; height:100vh; display:flex; flex-direction:column; font-family: system-ui, sans-serif; background:var(--bg); color:var(--ink); }
+  header { display:flex; gap:0.7rem; align-items:center; flex-wrap:wrap; padding:0.55rem 0.9rem; border-bottom:1px solid var(--line); background:var(--panel); }
+  header h1 { font-size:0.86rem; margin:0 0.5rem 0 0; font-weight:600; }
+  select, button, input, textarea { font:inherit; font-size:0.78rem; background:#23272c; color:var(--ink); border:1px solid #3a4046; border-radius:6px; padding:0.26rem 0.5rem; }
+  label { font-size:0.72rem; color:var(--dim); display:flex; gap:0.32rem; align-items:center; }
+  main { flex:1; display:flex; min-height:0; }
+  #underlayStage { flex:1; overflow:auto; background:#101214; padding:1rem; }
+  #underlayStage svg { width:100%; height:auto; display:block; background:#fff; }
+  .underlay-grid line { stroke:#0a84ff; stroke-opacity:0.35; stroke-width:1px; vector-effect:non-scaling-stroke; }
+  .underlay-grid line.major { stroke-opacity:0.8; }
+  .underlay-grid text { font-size:2.6px; fill:#0a5fd0; }
+  aside { width:26rem; border-left:1px solid var(--line); background:var(--panel); overflow:auto; }
+  section { border-bottom:1px solid var(--line); padding:0.6rem 0.7rem; }
+  h2 { font-size:0.68rem; text-transform:uppercase; letter-spacing:0.06em; color:var(--dim); margin:0 0 0.4rem; font-weight:600; }
+  pre { margin:0; font-size:0.74rem; line-height:1.5; white-space:pre-wrap; word-break:break-word; font-family:ui-monospace, monospace; }
+  #underlayStatus[data-proof="failed"] { color:var(--bad); }
+  #underlayStatus[data-proof="ok"][data-verdict="count"] { color:var(--warn); }
+  textarea { width:100%; height:8rem; font-family:ui-monospace, monospace; resize:vertical; }
+  p { font-size:0.74rem; color:var(--dim); margin:0.3rem 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>Source underlay</h1>
+  <label>PDF or image <input type="file" id="sourceFile" accept="application/pdf,image/*"></label>
+  <label>Page <input type="number" id="sourcePage" min="1" value="1" style="width:4.5rem"></label>
+  <span style="font-size:0.72rem;color:var(--dim)">The file is read in this tab and is sent nowhere.</span>
+</header>
+<main>
+  <div id="underlayStage"></div>
+  <aside>
+    <section><h2>Status</h2><pre id="underlayStatus" data-proof="none" data-verdict="unchecked">Choose a PDF or an image.</pre></section>
+    <section>
+      <h2>Call</h2>
+      <select id="callName"></select> <button id="callRun" type="button">Run</button>
+      <p id="callHint"></p>
+      <textarea id="callArgs" spellcheck="false" placeholder='{"fit": [{"a": {"x": 0, "y": 0}, "b": {"x": 100, "y": 0}, "mm": 10}], "proof": {…}}'></textarea>
+      <pre id="callResult"></pre>
+    </section>
+    <section><h2>Last click, in figure pixels</h2><pre id="underlayPoint">Click the figure.</pre></section>
+  </aside>
+</main>
+<script type="module" src="site/add/underlay-harness.js"></script>
+</body>
+</html>
