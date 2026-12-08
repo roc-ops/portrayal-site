@@ -52,7 +52,7 @@ import {stageDrawing, sourcePicture, faceBox} from './staged-drawing.js';
 import {reviewShown} from './staged-review.js';
 import {unsafeSvg, skip3d} from './drawing.js';
 import {submission, submitState, workEntries, readWork} from './staged-submit.js';
-import {requestUrl, zipName} from './request.js';
+import {requestUrl, zipHolds, zipName} from './request.js';
 import {proposalZip, readZip} from './zip.js';
 import {siteDist} from '../dist.js';
 
@@ -503,8 +503,16 @@ function showCandidates(view) {
 
 // ---- download and submit (Portrayal #1998) ---------------------------------------
 let against = null;       // the library this page checks against: {date, commit}, named in the zip and the request
-const said = view => submission({view, record: session.record(), library: against});
+// THE VISITOR'S CHOICE: what they typed in the chat goes in the zip only when
+// this box is ticked. The zip is attached to a public issue, so the box starts
+// unticked on every load, and the line under it says what the zip holds as it
+// stands. The request's own text says the same.
+const withChat = () => $('stagedIncludeChat').checked;
+const said = view => submission({view, record: session.record(), library: against, chat: withChat()});
 function showSubmit(view) {
+  $('stagedSubmitHow').textContent = `The zip: ${zipHolds({chat: withChat()})} `
+    + 'A citation is the title, page and figure of a document, never the document.';
+  $('stagedSubmitHow').dataset.chat = String(withChat());
   const state = submitState(view);
   const box = $('stagedSubmit');
   box.dataset.state = state.state;
@@ -529,7 +537,7 @@ function showSubmit(view) {
 
 function download() {
   const view = session.view();
-  const zip = proposalZip(workEntries({view, record: session.record(), library: against}));
+  const zip = proposalZip(workEntries({view, record: session.record(), library: against, chat: withChat()}));
   const url = URL.createObjectURL(new Blob([zip], {type: 'application/zip'}));
   const a = el('a', {href: url, download: zipName(view.files)});
   document.body.append(a);
@@ -555,7 +563,8 @@ async function openDownloaded(file) {
   chosen = null;
   const opened = await session.openWork(read.work);
   if (!opened.ok) return answer(false, opened.refused);
-  answer(true, `Opened ${file.name}. The documents are not in a download: add them again to see each figure under the model.`);
+  answer(true, `Opened ${file.name}. The documents are not in a download: add them again to see each figure under the model.`
+    + (read.work.chat.length ? '' : ' This download did not include the chat, so the chat starts empty.'));
 }
 
 function show(view) {
@@ -621,6 +630,7 @@ $('stagedSendNotes').addEventListener('click', () => answer({notes: $('stagedNot
 
 $('stagedSource').addEventListener('change', e => { if (e.target.files.length) addSources([...e.target.files]); });
 $('stagedDownload').addEventListener('click', download);
+$('stagedIncludeChat').addEventListener('change', () => showSubmit(session.view()));
 $('stagedOpen').addEventListener('change', async e => {
   const [file] = e.target.files;
   e.target.value = '';

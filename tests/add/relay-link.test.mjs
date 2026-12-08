@@ -8,7 +8,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createSession, WAIT_MS} from '../../site/add/staged-session.js';
-import {createRelayLink, claudeCommand, QUIET_MS} from '../../site/add/relay-link.js';
+import {readFileSync} from 'node:fs';
+import {createRelayLink, claudeCommand, QUIET_MS, WIRE} from '../../site/add/relay-link.js';
 import {relayConfig} from '../../site/agent/relay.js';
 import {STAGES, SHEET, DEVICE, LOOK, PSU, host, lacking, sourced, toComponents, fronted} from './staged-work.mjs';
 
@@ -417,7 +418,7 @@ function shellWords(line) {
 
 test('the one command starts Claude with the relay for this page\'s address, already told to loop on the page', () => {
   for (const origin of ['https://portrayal.dev', 'http://localhost:8932']) {
-    const line = claudeCommand({origin, url: `${origin}/add.html`});
+    const line = claudeCommand({origin, url: `${origin}/add.html`, rules: STAGES.agent.rules});
     assert.doesNotMatch(line, /\n/, 'it is one line');
     assert.equal(line.split("'").length, 5, 'two single-quoted strings and nothing a shell would read inside them');
     const [bin, p, prompt, ...flags] = shellWords(line);
@@ -431,7 +432,43 @@ test('the one command starts Claude with the relay for this page\'s address, alr
       assert.ok(prompt.includes(said), `the prompt names ${said}`);
     }
     assert.match(prompt, /never end your turn/i);
+    // the rules every connection gives its AI are the stage definitions' own, word for word
+    for (const rule of STAGES.agent.rules) assert.ok(prompt.includes(rule.says), `the prompt states the ${rule.id} rule`);
   }
+  // a rule that would break the shell's quoting is refused, never pasted into a terminal
+  assert.throws(() => claudeCommand({origin: 'https://portrayal.dev', url: 'https://portrayal.dev/add.html', rules: [{id: 'x', says: "the person's words"}]}), /single quote/);
+  assert.throws(() => claudeCommand({origin: 'https://portrayal.dev', url: 'https://portrayal.dev/add.html'}), /rules/);
+});
+
+// THE WIRE IS WRITTEN OUT IN relay-link.js, so it can drift from the relay the
+// command starts. The vendored relay client (vendor/mcp-b/widget.html) speaks
+// the same protocol: every frame type and field the page relies on must still
+// be in it, and the version the page was read against must be the vendored
+// one. Re-vendoring another relay fails here until the wire is read again.
+test('the wire the page speaks is still the vendored relay\'s: its version, its frames and their fields', () => {
+  const vendored = readFileSync(new URL('../../vendor/mcp-b/VERSION', import.meta.url), 'utf8');
+  const version = vendored.match(/^@mcp-b\/webmcp-local-relay (\S+)$/m)?.[1];
+  assert.ok(version, 'vendor/mcp-b/VERSION names the relay\'s version');
+  assert.equal(WIRE.relay, version, 'relay-link.js was read against the vendored relay');
+  // and the command starts that same version
+  assert.ok(relayConfig('https://portrayal.dev').includes(`@mcp-b/webmcp-local-relay@${WIRE.relay}"`));
+
+  const client = readFileSync(new URL('../../vendor/mcp-b/widget.html', import.meta.url), 'utf8');
+  const literal = word => new RegExp(`[\`'"]${word.replace(/[.*+?^${}()|[\]\\/]/g, '\\$&')}[\`'"]`);
+  const field = name => new RegExp(`(?:[{,]${name}:|\\.${name}\\b)`);
+  assert.match(client, literal(WIRE.protocol), `the subprotocol ${WIRE.protocol}`);
+  assert.match(client, literal(WIRE.service), `the service name ${WIRE.service}`);
+  assert.ok(client.includes(`version!==${WIRE.serviceVersion}`) || client.includes(`version===${WIRE.serviceVersion}`), 'the server-hello version');
+  const frames = {...WIRE.fromRelay, ...WIRE.toRelay};
+  assert.deepEqual(Object.keys(WIRE.fromRelay).sort(), ['hello/accepted', 'hello/rejected', 'invoke', 'ping', 'server-hello']);
+  assert.deepEqual(Object.keys(WIRE.toRelay).sort(), ['hello', 'pong', 'result', 'tools/list']);
+  for (const [type, fields] of Object.entries(frames)) {
+    assert.match(client, literal(type), `the relay client no longer knows a frame of type ${type}`);
+    for (const f of fields) assert.match(client, field(f), `the relay client no longer uses the field ${f} (frame ${type})`);
+  }
+  // the test can fail: a frame or a field nobody speaks is not found
+  assert.doesNotMatch(client, literal('tools/replace'));
+  assert.doesNotMatch(client, field('toolNamee'));
 });
 
 test('read_stage says when the open stage builds the rear face, with the same tools the front was built with', async () => {

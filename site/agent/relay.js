@@ -6,7 +6,7 @@
 
 import {modelContext, registerTools} from './webmcp.js';
 
-const VERSION = '5.1.0';  // @mcp-b/webmcp-local-relay, as vendored (vendor/mcp-b/VERSION)
+const VERSION = '5.1.0';  // @mcp-b/webmcp-local-relay, as vendored (vendor/mcp-b/VERSION); tests/add/relay-link.test.mjs holds the two together
 const SRC = {global: '/vendor/mcp-b/global.js', embed: '/vendor/mcp-b/embed.js'};
 const INTEGRITY = {};  // set only for the jsDelivr fallback (none: self-hosted)
 const RELAY_FRAME = 'iframe[data-webmcp-relay]';  // spec §6.1, spike findings

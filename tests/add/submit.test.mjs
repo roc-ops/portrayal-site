@@ -9,6 +9,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createSession} from '../../site/add/staged-session.js';
 import {workEntries, readWork, submitState, SUBMISSION_FORMAT} from '../../site/add/staged-submit.js';
+import {zipHolds} from '../../site/add/request.js';
 import {proposalZip, readZip} from '../../site/add/zip.js';
 import {unzipSync, strFromU8} from '../../vendor/three/addons/libs/fflate.module.js';
 import {STAGES, SHEET, DEVICE, CAGE, LACKING_LIST, host, lacking} from './staged-work.mjs';
@@ -78,14 +79,37 @@ async function finished(s, how) {
   assert.equal((await approve(s)).next, null);
 }
 
-const entriesOf = s => workEntries({view: s.view(), record: s.record(), library: LIBRARY});
-const unzipped = s => Object.fromEntries(Object.entries(unzipSync(proposalZip(entriesOf(s)))).map(([name, bytes]) => [name, strFromU8(bytes)]));
+// `how` is the visitor's choice: {chat: true} is the tick box "Include what I typed on the page".
+const entriesOf = (s, how = {}) => workEntries({view: s.view(), record: s.record(), library: LIBRARY, ...how});
+const unzipped = (s, how) => Object.fromEntries(Object.entries(unzipSync(proposalZip(entriesOf(s, how)))).map(([name, bytes]) => [name, strFromU8(bytes)]));
 
-test('the zip holds the proposal as the library lays it out, the action record, what was said, and nothing of a vendor document', async () => {
+test('the zip leaves out what was typed in the chat unless the visitor asks for it, and says which either way', async () => {
+  const s = await open();
+  await finished(s);
+  s.person('My manager wants this by Friday.');
+  // by default: the zip is attached to a public issue, so the chat stays in the browser
+  const files = unzipped(s);
+  assert.equal(files['chat.json'], undefined);
+  assert.equal(Object.values(files).some(text => text.includes('My manager wants this by Friday.')), false, 'nothing in the zip quotes the chat');
+  assert.equal(JSON.parse(files['submission.json']).chat, false);
+  assert.ok(files['SUBMISSION.md'].includes(zipHolds({chat: false})));
+  assert.match(zipHolds({chat: false}), /What was typed in the chat on the page is left out\./);
+  // with the box ticked it travels, and the zip says so
+  const all = unzipped(s, {chat: true});
+  assert.deepEqual(JSON.parse(all['chat.json']).at(-1), {from: 'person', text: 'My manager wants this by Friday.'});
+  assert.equal(JSON.parse(all['submission.json']).chat, true);
+  assert.ok(all['SUBMISSION.md'].includes(zipHolds({chat: true})));
+  assert.match(zipHolds({chat: true}), /It also holds what was typed in the chat on the page/);
+  // either way the sentence says what a stage review's notes are: they are in the record, whatever the box says
+  for (const chat of [false, true]) assert.match(zipHolds({chat}), /the stage reviews with the notes given in them/);
+  assert.ok(files['record.json'].includes('Look for a legend once more.'));
+});
+
+test('the zip holds the proposal as the library lays it out, the action record, and nothing of a vendor document', async () => {
   const s = await open();
   await finished(s);
   s.person('Thank you.');
-  const files = unzipped(s);
+  const files = unzipped(s, {chat: true});
   assert.deepEqual(Object.keys(files).sort(), [
     'SUBMISSION.md',
     'chat.json',
@@ -139,7 +163,7 @@ test('a work that is not finished downloads too, and says how far it got', async
   assert.deepEqual([sub.unchecked, sub.sharedCandidates, sub.newStandards], [[], [], []]);
   assert.ok(files['SUBMISSION.md'].includes('Not finished: the work stopped at the panel stage. It is a download of work in progress, not a submission.'));
   // before the panel there is no file to draw, and the record still travels
-  assert.deepEqual(Object.keys(files).sort(), ['SUBMISSION.md', 'chat.json', 'record.json', 'submission.json']);
+  assert.deepEqual(Object.keys(files).sort(), ['SUBMISSION.md', 'record.json', 'submission.json']);
 });
 
 test('the zip cites every source by title, link, page and figure, with the marks its scale was fitted and proved on', async () => {
@@ -206,7 +230,7 @@ test('a downloaded work reopens on another machine at the same stage review, and
   await did(s, 'set_panel', {width: 440, height: 43.6, depth: 300, ru: 1, source: 'Datasheet p. 3'});
   await did(s, 'submit_stage_for_review', {});
   s.person('Is the depth right?');
-  const zip = proposalZip(entriesOf(s));
+  const zip = proposalZip(entriesOf(s, {chat: true}));
   // another machine: no document, no library to ask, and lint that must not be asked anything
   const store = memory();
   const other = await createSession({stages: STAGES, store, host: {}, lint: async () => { throw new Error('a replay asks lint nothing'); }});
@@ -220,7 +244,7 @@ test('a downloaded work reopens on another machine at the same stage review, and
   assert.deepEqual(other.view().chat, s.view().chat);
   // it is a new work for a connection, and the zip it would download is the one it came from
   assert.equal(other.view().work, 2);
-  assert.deepEqual(workEntries({view: other.view(), record: other.record(), library: LIBRARY}), entriesOf(s));
+  assert.deepEqual(workEntries({view: other.view(), record: other.record(), library: LIBRARY, chat: true}), entriesOf(s, {chat: true}));
   // and it is saved there, so a reload on that machine finds it
   await other.saved();
   const again = await createSession({stages: STAGES, store, host: {}, lint: async () => ({problems: []})});
@@ -259,11 +283,31 @@ test('a zip of another format, a zip that is not a work and a record that does n
   assert.deepEqual([other.view().work, other.view().chat.at(-1).text], [1, 'Mine.']);
 });
 
+test('a work downloaded without its chat reopens at the same stage review, with an empty chat', async () => {
+  const s = await open();
+  await sourced(s);
+  await did(s, 'set_panel', {width: 440, height: 43.6, depth: 300, ru: 1, source: 'Datasheet p. 3'});
+  await did(s, 'submit_stage_for_review', {});
+  s.person('Is the depth right?');
+  const other = await createSession({stages: STAGES, store: memory(), host: {}, lint: async () => { throw new Error('a replay asks lint nothing'); }});
+  other.say('Something from before.');
+  const read = readWork(readZip(proposalZip(entriesOf(s))));
+  assert.equal(read.ok, true, read.refused);
+  assert.deepEqual(read.work.chat, []);
+  assert.deepEqual(await other.openWork(read.work), {ok: true});
+  assert.deepEqual(other.record(), s.record());
+  assert.deepEqual(other.view().files, s.view().files);
+  assert.deepEqual([other.view().review.stage, other.view().review.passed], ['panel', true]);
+  // the chat that was here went with the work it belonged to, and none came in the zip
+  assert.deepEqual(other.view().chat, []);
+});
+
 test('only the entries the page reads are unpacked from a zip', async () => {
   const s = await open();
   await finished(s);
-  const zip = proposalZip([...entriesOf(s), {name: 'datasheet.pdf', text: '%PDF-1.7 a vendor document somebody added by hand'}]);
-  assert.deepEqual(readZip(zip).map(e => e.name).sort(), ['chat.json', 'record.json', 'submission.json']);
+  const added = {name: 'datasheet.pdf', text: '%PDF-1.7 a vendor document somebody added by hand'};
+  assert.deepEqual(readZip(proposalZip([...entriesOf(s), added])).map(e => e.name).sort(), ['record.json', 'submission.json']);
+  assert.deepEqual(readZip(proposalZip([...entriesOf(s, {chat: true}), added])).map(e => e.name).sort(), ['chat.json', 'record.json', 'submission.json']);
 });
 
 // ---- when the request opens --------------------------------------------------------

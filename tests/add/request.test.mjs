@@ -5,7 +5,7 @@
 // page writes it), the link, and when the request is open.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {zipEntries, zipName, requestUrl, REQUEST_FORM, FORM_FIELDS, INTENT} from '../../site/add/request.js';
+import {zipEntries, zipName, requestUrl, REQUEST_FORM, FORM_FIELDS, INTENT, zipHolds} from '../../site/add/request.js';
 import {proposalZip} from '../../site/add/zip.js';
 import {unzipSync, strFromU8} from '../../vendor/three/addons/libs/fflate.module.js';
 
@@ -59,7 +59,12 @@ test('the request opens the device-request form with the device, its sources and
     'A proposal built in stages on portrayal.dev/add, against the library as of 2026-11-30 (cc604c0ef). '
     + 'Finished as modelled: a clean proposal.\n\n'
     + 'Attach example-overlay-switch-proposal.zip to this issue: drag it into this box. It holds the proposal, the action record, '
-    + 'the stage reviews and the citations, and no vendor document.');
+    + 'the stage reviews with the notes given in them, and the citations, and no vendor document. '
+    + 'What was typed in the chat on the page is left out.');
+  // a zip the visitor chose to put the chat in is said to hold it, in the issue everyone can read
+  assert.ok(params({...SUB, chat: true}).get('notes').endsWith(
+    'and no vendor document. It also holds what was typed in the chat on the page, which the sender chose to include.'));
+  assert.equal(zipHolds({chat: false}).includes('left out'), true);
 });
 
 test('a draft is labelled with what is missing, and the request lists what a maintainer owes it', () => {
