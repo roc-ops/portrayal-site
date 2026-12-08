@@ -378,3 +378,17 @@ test('starting over gives a new work on the sources stage and forgets the chat',
   await s.saved();
   assert.deepEqual(store.saves().record.actions, []);
 });
+
+test('a connection can tell a new work from the same work whose device was just named', async () => {
+  const store = memory();
+  const s = await open({store});
+  const first = s.view().work;
+  await s.call('set_device', SET_DEVICE);
+  assert.equal(s.view().work, first, 'naming the device is the same work');
+  await s.saved();
+  assert.equal((await open({store})).view().work, first, 'and so is a reload');
+  await s.startOver();
+  assert.notEqual(s.view().work, first);
+  await s.saved();
+  assert.equal((await open({store})).view().work, s.view().work);
+});
