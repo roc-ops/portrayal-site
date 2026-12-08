@@ -29,8 +29,14 @@
 // THE AUDIT IS SHOWN UNDER THE DRAWING. Its review lists every port by name
 // beside its source (the review's own table), and this page puts each built
 // face beside its source, cut to the same millimetres, and the device in 3D,
-// in the viewer the Add a device page already uses. The faces are images of
+// in the kit's own viewer. The faces are images of
 // blobs, as the drawing's model is.
+//
+// THE WORK IS DOWNLOADED AND SUBMITTED FROM HERE (Portrayal #1998). The whole
+// work is one zip (staged-submit.js says what is in it): the visitor keeps it,
+// opens it again on another machine, or attaches it to the request, which is a
+// link to the device-request issue form with what the page knows filled in.
+// The page posts nothing: GitHub is opened by the visitor following the link.
 //
 // AN AGENT CONNECTION ATTACHES TO THE SESSION, not to this file: `ready`
 // resolves to {session}, and a connection module (the API key, #1990; the
@@ -45,6 +51,9 @@ import {createSources} from './staged-sources.js';
 import {stageDrawing, sourcePicture, faceBox} from './staged-drawing.js';
 import {reviewShown} from './staged-review.js';
 import {unsafeSvg, skip3d} from './drawing.js';
+import {submission, submitState, workEntries, readWork} from './staged-submit.js';
+import {requestUrl, zipName} from './request.js';
+import {proposalZip, readZip} from './zip.js';
 import {siteDist} from '../dist.js';
 
 const WHO = {person: 'You', agent: 'AI', review: 'Review', page: 'Page'};
@@ -492,7 +501,65 @@ function showCandidates(view) {
     el('li', {'data-ref': c.ref, text: `${c.ref}, in place of ${c.for} (${c.marks.join(', ')})`})));
 }
 
+// ---- download and submit (Portrayal #1998) ---------------------------------------
+let against = null;       // the library this page checks against: {date, commit}, named in the zip and the request
+const said = view => submission({view, record: session.record(), library: against});
+function showSubmit(view) {
+  const state = submitState(view);
+  const box = $('stagedSubmit');
+  box.dataset.state = state.state;
+  $('stagedSubmitSays').textContent = state.says;
+  $('stagedDownload').disabled = !state.download;
+  // what a maintainer owes the proposal, as the zip and the request list it
+  const sub = said(view);
+  $('stagedSubmitOwed').replaceChildren(...[
+    ...sub.unchecked.map(u => ['unchecked', u.says]),
+    ...sub.sharedCandidates.map(c => ['candidate', `Shared candidate: ${c.ref}, in place of ${c.for}. A maintainer may redraw it.`]),
+    ...sub.newStandards.map(n => ['standard', `New standard needed: ${n}.`]),
+  ].map(([kind, text]) => el('li', {'data-owed': kind, text})));
+  const link = $('stagedRequest');
+  if (state.request) {
+    link.href = requestUrl({submission: sub, zip: zipName(view.files)});
+    link.setAttribute('aria-disabled', 'false');
+  } else {
+    link.removeAttribute('href');
+    link.setAttribute('aria-disabled', 'true');
+  }
+}
+
+function download() {
+  const view = session.view();
+  const zip = proposalZip(workEntries({view, record: session.record(), library: against}));
+  const url = URL.createObjectURL(new Blob([zip], {type: 'application/zip'}));
+  const a = el('a', {href: url, download: zipName(view.files)});
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+// A downloaded work is opened in place of this one. The zip is a file from
+// anywhere: only its record and its chat are read, the record is replayed by
+// the kit, and one that does not replay changes nothing here.
+async function openDownloaded(file) {
+  const says = $('stagedOpenSays');
+  const answer = (ok, text) => { says.dataset.opened = String(ok); says.textContent = text; };
+  let read;
+  try {
+    read = readWork(readZip(new Uint8Array(await file.arrayBuffer())));
+  } catch (e) {
+    return answer(false, e.message);
+  }
+  if (!read.ok) return answer(false, read.refused);
+  selected = null;
+  chosen = null;
+  const opened = await session.openWork(read.work);
+  if (!opened.ok) return answer(false, opened.refused);
+  answer(true, `Opened ${file.name}. The documents are not in a download: add them again to see each figure under the model.`);
+}
+
 function show(view) {
+  showSubmit(view);
   $('stagedNotice').textContent = view.notice;
   $('stagedNotice').hidden = !view.notice;
   showStage(view);
@@ -553,6 +620,12 @@ $('stagedApprove').addEventListener('click', () => answer({approved: true}));
 $('stagedSendNotes').addEventListener('click', () => answer({notes: $('stagedNotes').value}));
 
 $('stagedSource').addEventListener('change', e => { if (e.target.files.length) addSources([...e.target.files]); });
+$('stagedDownload').addEventListener('click', download);
+$('stagedOpen').addEventListener('change', async e => {
+  const [file] = e.target.files;
+  e.target.value = '';
+  if (file) await openDownloaded(file);
+});
 $('stagedProviderOk').addEventListener('click', () => session.tell('provider'));
 $('stagedCandidateOk').addEventListener('click', () => session.tell('candidate'));
 
@@ -600,6 +673,8 @@ async function open() {
   warmUp().catch(() => {});      // Python starts now, so the first check and drawing do not wait for it
   const stages = await loadStages();
   await docs.restore();
+  // the library the checks run against, as the vendored bundle states it
+  against = await fetch(new URL('proposal/library.json', DIST_URL)).then(r => r.json()).catch(() => null);
   // the library this site shows, asked once a device is named
   let devices = null;
   const known = async device => {
