@@ -16,7 +16,7 @@ import {browserStore} from './staged-store.js';
 import {openSource} from './source-load.js';
 import {stageDrawing, withoutSilkscreen, faceBox} from './staged-drawing.js';
 
-const WHO = {person: 'You', agent: 'AI', review: 'Review'};
+const WHO = {person: 'You', agent: 'AI', review: 'Review', page: 'Page'};
 const slug = s => s.trim().toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-+|-+$/g, '');
 
 const store = browserStore();
