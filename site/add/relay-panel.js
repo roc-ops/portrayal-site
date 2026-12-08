@@ -7,7 +7,7 @@
 //
 // Nothing of the relay's is loaded: the link speaks to it over one socket to
 // this computer (relay-link.js says why it does not use the vendored widget).
-// The socket's address is the one address add-staged.html's
+// The socket's address is the one address add.html's
 // Content-Security-Policy lets this page connect to besides its own site and
 // the Pyodide CDN.
 import {$, el} from './dom.js';

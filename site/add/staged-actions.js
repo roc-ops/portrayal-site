@@ -20,6 +20,8 @@ const CALLS = {
   },
   set_fact: a => ({words: `${a.fact} is ${a.value}`, detail: cited(a), change: null}),
   set_gap: a => ({words: `${a.fact} was not found`, detail: a.note ?? '', change: null}),
+  cite_document: (a, r) => ({words: `${r.document} is ${r.kind === 'datasheet' ? 'the datasheet' : 'a guide'}, ${JSON.stringify(r.title)}`,
+                             detail: r.link ?? '', change: null}),
   choose_figure(a, r) {
     return {words: [page(a), a.figure, a.view].filter(Boolean).join(', ') + (r.face === 'rear' ? ', for the rear face' : ''),
             detail: [`${r.figure.width} x ${r.figure.height} px`, r.say].filter(Boolean).join('\n'), change: null};

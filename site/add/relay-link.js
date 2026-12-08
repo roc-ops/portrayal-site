@@ -53,7 +53,7 @@
 import {SUBMIT, rearWords} from './staged-session.js';
 import {rejectedText, relayConfig} from '../agent/relay.js';
 
-export const RELAY_URL = 'ws://127.0.0.1:9333';   // the relay's default port; add-staged.html's connect-src names the same address
+export const RELAY_URL = 'ws://127.0.0.1:9333';   // the relay's default port; add.html's connect-src names the same address
 const PROTOCOL = 'webmcp.v1';
 // How long after a failed or closed socket the page tries again.
 export const RETRY_MS = 5000;

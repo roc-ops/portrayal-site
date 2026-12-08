@@ -93,6 +93,10 @@
 //                         redrawn after they submit. view().candidates is the
 //                         kit's list, [{ref, for, newStandard, marks, built}]
 //   await s.startOver()   a new work, on the first stage
+//   await s.openWork({record, chat})
+//                         a work downloaded on another machine, opened here in
+//                         place of this one: {ok: true}, or {ok: false,
+//                         refused} when its record does not replay
 //
 // THE HOST is what the page answers the kit's tools (createStagedBuild's
 // `host`): whether the library holds a device (`known`; knownDevice below reads
@@ -122,7 +126,7 @@
 // the maturity, what is missing, and whether the proposal is a clean proposal.
 //
 // SAVED AFTER EVERY STEP. `store` is {load() -> doc | null, save(doc)}, both
-// async. The doc is plain JSON: {format: 2, record, chat, inbox, told}, where
+// async. The doc is plain JSON: {format: 3, record, chat, inbox, told}, where
 // record is the kit's action record. createSession reads it and replays the
 // record (no lint, no model and no host runs), so a reload returns to the same
 // stage, the same pending review, the same chat, and whatever the agent had
@@ -141,6 +145,11 @@ import {capitalise} from './words.js';
 import {stageActions} from './staged-actions.js';
 
 export const SUBMIT = 'submit_stage_for_review';
+
+// The format of the saved work. It is the format of the kit's action record
+// (Portrayal #1998): a record an earlier version wrote would not rebuild the
+// same proposal, so work saved by one is kept aside and never replayed.
+export const DOC_FORMAT = 3;
 
 const SUBMIT_TOOL = {
   name: SUBMIT,
@@ -352,7 +361,7 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
   let saving = Promise.resolve();
   function save() {
     if (held) return;       // work that could not be reopened stays as it was saved
-    const doc = {format: 2, record: build.record(), chat: chat.map(c => ({...c})), inbox: inbox.map(e => ({...e})), told: {...told}, work,
+    const doc = {format: DOC_FORMAT, record: build.record(), chat: chat.map(c => ({...c})), inbox: inbox.map(e => ({...e})), told: {...told}, work,
       pointing: pointing.map(p => ({...p}))};
     saving = saving.then(() => store.save(doc)).catch(e => { notice = `This work could not be saved in the browser: ${e.message}`; });
   }
@@ -360,7 +369,7 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
   const saved = await store.load();
   if (saved) {
     try {
-      if (saved.format !== 2) throw new Error(`it is in format ${JSON.stringify(saved.format)}, and this page reads format 2`);
+      if (saved.format !== DOC_FORMAT) throw new Error(`it is in format ${JSON.stringify(saved.format)}, and this page reads format ${DOC_FORMAT}`);
       build = await replayRecord(saved.record, options);
       chat.push(...(saved.chat ?? []));
       inbox.push(...(saved.inbox ?? []));
@@ -406,7 +415,32 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
   }
   const changed = () => { save(); const v = view(); for (const fn of listeners) fn(v); };
 
+  // A WORK DOWNLOADED ELSEWHERE IS OPENED HERE (Portrayal #1998). `given` is
+  // {record, chat}, as staged-submit.js reads them from a zip. The record is
+  // replayed: no lint, no model and no host runs, and no document is needed.
+  // It replaces the work in this browser only once it has replayed; a record
+  // that does not is refused in words and nothing here changes.
+  async function openWork(given) {
+    let opened;
+    try {
+      opened = await replayRecord(given.record, options);
+    } catch (e) {
+      return {ok: false, refused: `This download could not be reopened: ${String(e.message).replace(/^replayRecord: /, '')}. The work in this browser is unchanged.`};
+    }
+    build = opened;
+    work += 1;
+    held = false;
+    notice = '';
+    chat.length = 0;
+    chat.push(...(given.chat ?? []).map(c => ({...c})));
+    inbox.length = 0;
+    pointing = [];
+    changed();
+    return {ok: true};
+  }
+
   return {
+    openWork,
     async startOver() {
       build = createStagedBuild(options);
       work += 1;

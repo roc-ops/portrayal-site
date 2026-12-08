@@ -103,7 +103,7 @@ function standIn(time) {
   return r;
 }
 
-const PAGE = {origin: 'http://localhost:8932', url: 'http://localhost:8932/add-staged.html', title: 'Add a device', tabId: 'tab-1'};
+const PAGE = {origin: 'http://localhost:8932', url: 'http://localhost:8932/add.html', title: 'Add a device', tabId: 'tab-1'};
 
 // A session, a stand-in relay and the link between them. `up` starts the
 // relay and switches the link on, and lets the socket connect.
@@ -417,7 +417,7 @@ function shellWords(line) {
 
 test('the one command starts Claude with the relay for this page\'s address, already told to loop on the page', () => {
   for (const origin of ['https://portrayal.dev', 'http://localhost:8932']) {
-    const line = claudeCommand({origin, url: `${origin}/add-staged.html`});
+    const line = claudeCommand({origin, url: `${origin}/add.html`});
     assert.doesNotMatch(line, /\n/, 'it is one line');
     assert.equal(line.split("'").length, 5, 'two single-quoted strings and nothing a shell would read inside them');
     const [bin, p, prompt, ...flags] = shellWords(line);
@@ -427,7 +427,7 @@ test('the one command starts Claude with the relay for this page\'s address, alr
     assert.deepEqual(config, JSON.parse(relayConfig(origin)), 'the relay is the one the Rack Builder names, at the vendored version');
     assert.ok(flags.includes('--strict-mcp-config'));
     assert.deepEqual(flags.slice(flags.indexOf('--allowedTools') + 1), ['mcp__portrayal'], 'only the page\'s tools run unasked');
-    for (const said of ['wait_for_person', 'say', 'read_stage', 'submit_stage_for_review', 'webmcp_list_tools', `${origin}/add-staged.html`]) {
+    for (const said of ['wait_for_person', 'say', 'read_stage', 'submit_stage_for_review', 'webmcp_list_tools', `${origin}/add.html`]) {
       assert.ok(prompt.includes(said), `the prompt names ${said}`);
     }
     assert.match(prompt, /never end your turn/i);

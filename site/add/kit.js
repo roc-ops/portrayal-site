@@ -26,11 +26,6 @@ export const warmUp = (options = {}) => kit.warmUp(withBundle(options));
 // lintProposal(files, options) -> {problems, skipped, library, maturity}.
 export const lintProposal = (files, options = {}) => kit.lintProposal(files, withBundle(options));
 
-// expandLayout(files, options) -> {devices, problems, library} (#1950): the
-// device.yaml a pasted layout.yaml becomes, by the library's own expand.py.
-// lintProposal expands a layout box itself; this is for showing the result.
-export const expandLayout = (files, options = {}) => kit.expandLayout(files, withBundle(options));
-
 // renderProposal(files, options) -> {device, config, configs, faces, missing,
 // dist, library} (#1949): the proposal drawn by the library's own renderer.
 // proposalDist(result, libraryDist) is the 3D viewer's dist over it.
@@ -43,20 +38,9 @@ export const proposalDist = kit.proposalDist;
 // partsCheck(text, options) -> the parts answer (format 2). Plain JavaScript,
 // no Python: it needs no warmUp.
 export const partsCheck = (text, options = {}) => kit.partsCheck(text, {distUrl: DIST_URL, ...options});
-
-// The two prompts (#1952). loadPrompts() -> {format, library, one, two}: the
-// build's prompts.json from this site's proposal bundle (prompt 1 is `one`).
-// promptTwo(answer, prompts) -> prompt 2's text, from a parts answer.
-export const loadPrompts = (options = {}) => kit.loadPrompts({bundleUrl: BUNDLE_URL, ...options});
-export const promptTwo = kit.promptTwo;
-
-// New vendor components (#1953). componentBoxes({answer, files, library}) ->
-// [{ref, from, contract, skin}]: a contract box and a skin box per new vendor
-// part (never a shared namespace, never a part the library has). partsLibrary()
-// is the library it reads, as the parts check loads it from assets/dist/.
-export const componentBoxes = kit.componentBoxes;
+// partsLibrary() is the library the parts check reads, as it loads it from
+// assets/dist/: a library part's size is read from the same index.
 export const partsLibrary = (options = {}) => kit.loadPartsLibrary({distUrl: DIST_URL, ...options});
-export const SHARED_NAMESPACES = kit.SHARED_NAMESPACES;
 
 // The staged build (Portrayal #1986, spec #1984): a proposal built one build
 // stage at a time, with a stage review after each. loadStages() -> the build's
@@ -66,6 +50,8 @@ export const SHARED_NAMESPACES = kit.SHARED_NAMESPACES;
 export const loadStages = (options = {}) => kit.loadStages(withBundle(options));
 export const createStagedBuild = kit.createStagedBuild;
 export const replayRecord = kit.replayRecord;
+// Why a record is not one this kit replays, as a sentence, or null (Portrayal #1998).
+export const recordRefusal = kit.recordRefusal;
 
 // What a stage review shows (Portrayal #1993, #1995): reviewContent({review,
 // files, render, sources}) is the kit's own, the code a checkout's local

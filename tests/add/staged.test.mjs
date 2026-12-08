@@ -61,7 +61,7 @@ async function sourced(s, {figure = false} = {}) {
   assert.deepEqual(await s.next({timeoutMs: 5}), {type: 'verdict', stage: 'sources', approved: true, next: 'panel'});
 }
 
-const SOURCE_TOOLS = ['list_sources', 'read_page', 'look_at_page', 'set_device', 'set_fact', 'set_gap', 'choose_figure',
+const SOURCE_TOOLS = ['list_sources', 'read_page', 'look_at_page', 'set_device', 'set_fact', 'set_gap', 'cite_document', 'choose_figure',
   'no_figure', 'underlay_set_scale', 'underlay_measure', 'underlay_orthographic', 'underlay_set_origin', 'underlay_shift',
   'underlay_rescale', 'underlay_status', 'submit_stage_for_review'];
 const PANEL_TOOLS = ['set_panel', 'underlay_measure', 'underlay_status', 'submit_stage_for_review'];
@@ -336,6 +336,7 @@ test('the action list of the sources stage says what was named, stated, missing 
   await s.call('set_device', SET_DEVICE);
   await s.call('set_fact', {fact: 'power', value: '150 W', document: SHEET, page: 3, where: 'Table 2'});
   await s.call('set_gap', {fact: 'airflow', note: 'no document states it'});
+  await s.call('cite_document', {document: SHEET, kind: 'datasheet', title: 'SW-48 Data Sheet', link: 'https://example.com/sw-48.pdf'});
   s.tell('provider');
   await s.call('read_page', {document: SHEET, page: 3});
   await s.call('choose_figure', {document: SHEET, page: 2, figure: 'Figure 1', view: 'face-on'});
@@ -345,6 +346,7 @@ test('the action list of the sources stage says what was named, stated, missing 
     ['set_device: Acme SW-48, a fixed device, as acme/sw-48', 'datasheet.pdf, page 1'],
     ['set_fact: power is 150 W', 'datasheet.pdf, page 3, Table 2'],
     ['set_gap: airflow was not found', 'no document states it'],
+    ['cite_document: datasheet.pdf is the datasheet, "SW-48 Data Sheet"', 'https://example.com/sw-48.pdf'],
     ['read_page: datasheet.pdf, page 3', ''],
     ['choose_figure: datasheet.pdf, page 2, Figure 1, face-on', '4700 x 700 px'],
     ['underlay_set_scale: 10 pixels to the millimetre, proved', 'A known 43.6 mm measures 43.6 mm.'],
@@ -411,7 +413,7 @@ test('work is saved after every step, and a reload returns to the same stage and
 
 test('a saved work the kit can no longer replay is kept aside, and the page starts empty and says why', async () => {
   const store = memory();
-  const kept = {format: 2, record: {format: 2, device: null, actions: [{stage: 'sources', type: 'call', tool: 'gone', args: {}, ok: true, result: 1}]}, chat: [], inbox: []};
+  const kept = {format: 3, record: {format: 3, device: null, actions: [{stage: 'sources', type: 'call', tool: 'gone', args: {}, ok: true, result: 1}]}, chat: [], inbox: []};
   await store.save(kept);
   const s = await open({store});
   assert.equal(s.view().device, null);
@@ -427,9 +429,9 @@ test('a saved work the kit can no longer replay is kept aside, and the page star
   assert.equal((await s.call('set_device', SET_DEVICE)).ok, true);
   await s.saved();
   assert.equal(store.saves().record.actions.length, 1);
-  // work saved before the device was named by a tool says so, too
-  await store.save({format: 1, record: {format: 1, device: DEVICE, actions: []}, chat: [], inbox: []});
-  assert.match((await open({store})).view().notice, /could not be reopened: it is in format 1/);
+  // work an earlier version of the page saved says so, too: its record would not rebuild the same proposal (Portrayal #1998)
+  await store.save({format: 2, record: {format: 2, device: DEVICE, actions: []}, chat: [], inbox: []});
+  assert.match((await open({store})).view().notice, /could not be reopened: it is in format 2, and this page reads format 3/);
 });
 
 test('the agent chooses the figure and aligns it: the page shows it under the model, and it survives a reload', async () => {
