@@ -4525,8 +4525,7 @@ def check_add_staged_relay(page, base):
     state = lambda want, ms=READY_MS: page.wait_for_selector(f"#stagedRelay[data-state='{want}']", timeout=ms)
     says = lambda: page.text_content("#stagedRelaySays") or ""
     chat = lambda: page.evaluate("() => [...document.querySelectorAll('#stagedChat .staged-say')].map(n => [n.dataset.from, n.textContent])")
-    CHAT = ["wait_for_person", "say", "read_stage"]
-    PANEL = CHAT + ["set_panel", "submit_stage_for_review"]
+    TOOLS = ["wait_for_person", "say", "read_stage", "set_panel", "submit_stage_for_review"]
 
     # 1. OFF UNTIL ASKED, and offered before a device is started. No socket is
     # asked for, and nothing of the relay's is loaded.
@@ -4575,8 +4574,13 @@ def check_add_staged_relay(page, base):
         return bad + [f"relay: a relay started after the page was not found within 20 s (the page says {says()!r})"]
     if "Waiting for your AI to start" not in says():
         bad.append(f"relay: with a relay and no AI yet the page says {says()!r}")
-    if not until(lambda: relay["tools"] is not None) or relay["tools"] != CHAT:
-        bad.append(f"relay: before a device is started the relay is given {relay['tools']}")
+    # The relay is given every tool at once; the page refuses what is not open.
+    if not until(lambda: relay["tools"] is not None) or relay["tools"][:5] != TOOLS or "underlay_measure" not in relay["tools"]:
+        bad.append(f"relay: the relay is given {relay['tools']}")
+    given = relay["tools"]
+    got = invoke("set_panel", {"width": 440, "height": 88, "depth": 300, "ru": 2, "source": "Datasheet p. 2"})
+    if got.get("isError") is not True or "No device is started" not in got.get("answer", {}).get("refused", ""):
+        bad.append(f"relay: set_panel before a device is started answered {got}")
     hello = relay["hello"] or {}
     if (hello.get("origin"), hello.get("url")) != (base, f"{base}/add-staged.html") or not hello.get("tabId"):
         bad.append(f"relay: the page told the relay it is {hello}")
@@ -4587,8 +4591,6 @@ def check_add_staged_relay(page, base):
     page.fill("#stagedModel", "SW 48")
     page.click("#stagedStart")
     page.wait_for_selector("#stagedStage[data-stage='panel'][data-state='open']", timeout=READY_MS)
-    if not until(lambda: relay["changed"]) or relay["changed"][-1] != PANEL:
-        bad.append(f"relay: starting a device told the relay {relay['changed']}, not the panel stage's tools")
     page.fill("#stagedSay", "It is 440 mm wide and 2 RU.")
     page.click("#stagedSend")
     got = invoke("wait_for_person")
@@ -4599,7 +4601,7 @@ def check_add_staged_relay(page, base):
     if chat() != [["person", "It is 440 mm wide and 2 RU."], ["agent", "I will set the panel from that."]]:
         bad.append(f"relay: the chat shows {chat()}")
     stage = invoke("read_stage").get("answer", {})
-    if (stage.get("stage") or {}).get("id") != "panel" or len(stage["stage"].get("instructions", "")) < 100 or stage.get("tools") != PANEL[3:]:
+    if (stage.get("stage") or {}).get("id") != "panel" or len(stage["stage"].get("instructions", "")) < 100 or stage.get("tools") != TOOLS[3:]:
         bad.append(f"relay: read_stage did not give the panel stage's instructions and tools: {str(stage)[:200]}")
 
     # 5. THE DRAWING FOLLOWS A RELAYED CALL, and a refusal reaches the AI as an
@@ -4631,8 +4633,10 @@ def check_add_staged_relay(page, base):
         return bad + [f"relay: after a reload the page did not find the relay again within 15 s (it says {says()!r})"]
     if not page.is_checked("#stagedRelayOn"):
         bad.append("relay: after a reload the switch is off")
-    if not until(lambda: relay["tools"] is not None) or relay["tools"] != PANEL:
+    if not until(lambda: relay["tools"] is not None) or relay["tools"] != given:
         bad.append(f"relay: after a reload the relay is given {relay['tools']}")
+    if relay["changed"]:
+        bad.append(f"relay: the page changed the relay's tool list under the AI: {relay['changed']}")
     if (relay["hello"] or {}).get("tabId") != hello.get("tabId"):
         bad.append("relay: after a reload the page tells the relay it is a different tab")
     if chat() != said:

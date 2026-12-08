@@ -41,7 +41,7 @@
 //                   invoke {callId, toolName, args}
 //                   ping                               every 15 s; no pong for 25 s and it hangs up
 //   page to relay   hello {tabId, origin, url, title}
-//                   tools/list {tools}, then tools/changed {tools} when they differ
+//                   tools/list {tools}
 //                   result {callId, result: {content, isError}}
 //                   pong
 // The relay gives up on an invoke after 65 seconds. wait_for_person answers
@@ -98,6 +98,7 @@ const PROMPT = url => [
   `Take every size and position from a tool result or from what the person says, never from a guess.`,
   `When the open stage is built, call ${SUBMIT}, then wait_for_person for the verdict of the person. Only the page opens a stage review and only the person approves one.`,
   'When wait_for_person answers nothing-yet, call it again at once and do nothing else in between.',
+  'A tool call the page refuses is not open now: read why, and tell the person with say if they asked for it.',
   'If a tool call fails or the tools are gone, the page was reloaded: call webmcp_list_tools again and carry on.',
   'Never end your turn while the page is reachable. Stop only if the person types goodbye.',
   `The page is ${url}`,
@@ -127,19 +128,18 @@ export function createRelayLink({session, socket, timers, page, onState = () => 
   }
   const send = msg => { ws?.send(JSON.stringify(msg)); };
 
+  // EVERY TOOL, ONCE. The relay is given every tool the session can ever
+  // offer, and the session refuses, in words, a call to one that is not open:
+  // a later stage's, or a stage's own while its review waits or once it is
+  // approved. So an edit to an approved stage comes back to the AI as the
+  // page's sentence, which it can pass on, and not as a tool that vanished.
+  // And the list an AI read when it arrived holds for as long as the page is
+  // open, which is how the route was proved (Portrayal #1988).
+  // read_stage says which of them are open now.
   const tools = () => {
-    const [wait, say, ...rest] = session.tools({chat: true});
+    const [wait, say, ...rest] = session.tools({chat: true, all: true});
     return [wait, say, READ_STAGE_TOOL, ...rest];
   };
-  // The tools follow the stage and its review, so the relay is told when the
-  // list it was last given no longer holds.
-  let given = null;
-  const give = () => { const list = tools(); given = JSON.stringify(list); return list; };
-  function toolsChanged() {
-    if (!accepted || given === JSON.stringify(tools())) return;
-    send({type: 'tools/changed', tools: give()});
-  }
-  let unsubscribe = null;
 
   // The stage's words are the stage definitions', as the session holds them:
   // this page writes none of its own (spec #1984, ADR 0004).
@@ -202,7 +202,7 @@ export function createRelayLink({session, socket, timers, page, onState = () => 
     } else if (m?.type === 'hello/accepted') {
       accepted = true;
       set('relay');
-      send({type: 'tools/list', tools: give()});
+      send({type: 'tools/list', tools: tools()});
     } else if (m?.type === 'hello/rejected') {
       set('refused', rejectedText(page.origin));
     } else if (m?.type === 'ping') {
@@ -228,7 +228,6 @@ export function createRelayLink({session, socket, timers, page, onState = () => 
     const old = ws;
     ws = null;
     accepted = false;
-    given = null;
     if (old) { old.onopen = old.onmessage = old.onclose = old.onerror = null; try { old.close(); } catch { /* never opened */ } }
   }
 
@@ -244,13 +243,11 @@ export function createRelayLink({session, socket, timers, page, onState = () => 
   return {
     on() {
       if (state !== 'off') return;
-      unsubscribe = session.on(toolsChanged);
       set('looking');
       dial();
     },
     off() {
       if (state === 'off') return;
-      unsubscribe?.();
       drop();
       set('off');
     },

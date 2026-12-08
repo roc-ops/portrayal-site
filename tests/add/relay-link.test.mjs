@@ -125,7 +125,8 @@ test('a relay that is listening is given the chat tools and the open stage\'s, a
   up();
   assert.deepEqual(relay.dials, [['ws://127.0.0.1:9333', ['webmcp.v1']]]);
   assert.deepEqual(relay.hello, {type: 'hello', ...PAGE});
-  assert.deepEqual(relay.names(), ['wait_for_person', 'say', 'read_stage', 'set_panel', 'submit_stage_for_review']);
+  assert.deepEqual(relay.names().slice(0, 5), ['wait_for_person', 'say', 'read_stage', 'set_panel', 'submit_stage_for_review']);
+  assert.ok(relay.names().includes('underlay_measure'));
   assert.ok(relay.held.every(t => t.description && t.inputSchema?.type === 'object'));
   const set = await relay.invoke('set_panel', PANEL);
   assert.equal(set.isError, false);
@@ -178,7 +179,7 @@ test('the page waits for the AI and finds a relay that starts after it, with not
   time.tick(10000);
   assert.equal(link.state().state, 'relay', 'within ten seconds of the relay starting the page has found it');
   assert.match(link.state().says, /found/i);
-  assert.deepEqual(relay.names(), ['wait_for_person', 'say', 'read_stage']);
+  assert.ok(relay.names().includes('wait_for_person'));
   const dials = relay.dials.length;
   time.tick(60000);
   assert.equal(relay.dials.length, dials, 'a socket that found the relay is left alone');
@@ -250,19 +251,30 @@ test('what the person types as the relay drops is not lost with the wait that to
   void waiting;
 });
 
-test('the relay is told when the tools change: a device starts, a review opens, the stage is approved', async () => {
+test('the relay holds every tool from the start, and the page refuses in words what is not open', async () => {
   const {s, relay, up} = await connected();
   up();
-  assert.deepEqual(relay.names(), ['wait_for_person', 'say', 'read_stage']);
+  const all = relay.names();
+  assert.ok(all.includes('set_panel') && all.includes('submit_stage_for_review'), 'the stage tools are there before a device is started');
+  let got = await relay.invoke('set_panel', PANEL);
+  assert.equal(got.isError, true);
+  assert.match(got.answer.refused, /no device is started/i);
   await s.start(DEVICE);
-  assert.deepEqual(relay.changed, [['wait_for_person', 'say', 'read_stage', 'set_panel', 'submit_stage_for_review']]);
-  await relay.invoke('set_panel', PANEL);
-  assert.equal(relay.changed.length, 1, 'a call that leaves the tools as they were pushes nothing');
+  assert.equal((await relay.invoke('set_panel', PANEL)).isError, false);
   await relay.invoke('submit_stage_for_review');
-  assert.deepEqual(relay.changed.at(-1), ['wait_for_person', 'say', 'read_stage']);
+  got = await relay.invoke('set_panel', {...PANEL, width: 400});
+  assert.match(got.answer.refused, /waiting for its stage review/);
   s.verdict({notes: 'About 2 mm too narrow.'});
-  assert.deepEqual(relay.changed.at(-1), ['wait_for_person', 'say', 'read_stage', 'set_panel', 'submit_stage_for_review']);
   assert.deepEqual((await relay.invoke('wait_for_person')).answer, {type: 'verdict', stage: 'panel', approved: false, notes: 'About 2 mm too narrow.'});
+  assert.equal((await relay.invoke('set_panel', {...PANEL, width: 442})).isError, false, 'the spoken correction is made');
+  await relay.invoke('submit_stage_for_review');
+  s.verdict({approved: true});
+  got = await relay.invoke('set_panel', {...PANEL, width: 400});
+  assert.equal(got.isError, true);
+  assert.match(got.answer.refused, /approved and protected/, 'an edit to an approved stage is refused, in words the AI can pass on');
+  assert.match(s.view().files[0].text, /width: 442/);
+  assert.deepEqual(relay.names(), all);
+  assert.deepEqual(relay.changed, [], 'the list never changes, so an AI never has to list twice in one page');
 });
 
 test('a relay that refuses this page\'s address is named, with the flag that fixes it, and the page keeps looking', async () => {
@@ -292,15 +304,13 @@ test('a program on the relay\'s port that is not the relay is not taken for it',
 });
 
 test('switched off, the socket is closed, nothing more is tried and nothing more is sent', async () => {
-  const {s, relay, time, link, states, up} = await connected();
+  const {relay, time, link, states, up} = await connected();
   up();
   link.off();
   assert.equal(relay.live, null);
   assert.equal(link.state().state, 'off');
   time.tick(600000);
   assert.equal(relay.dials.length, 1);
-  await s.start(DEVICE);                   // a tool change with the switch off goes nowhere
-  assert.deepEqual(relay.changed, []);
   assert.deepEqual(states, ['looking', 'relay', 'off']);
 });
 
@@ -318,7 +328,7 @@ test('after a reload the relay is given the same tools and the AI picks up where
   after.up();
   assert.equal(after.link.state().state, 'relay', 'the new page finds the relay as it opens');
   assert.equal(after.relay.hello.tabId, before.relay.hello.tabId, 'and tells it this is the same tab');
-  assert.deepEqual(after.relay.names(), ['wait_for_person', 'say', 'read_stage', 'set_panel', 'submit_stage_for_review']);
+  assert.deepEqual(after.relay.names(), before.relay.names());
   assert.equal((await after.relay.invoke('read_stage')).answer.stage.id, 'panel');
   assert.deepEqual(after.s.view().chat.map(c => c.text), ['The panel is 440 by 43.6 mm.', 'Make it 2 mm wider.']);
   assert.deepEqual((await after.relay.invoke('wait_for_person')).answer, {type: 'message', text: 'Make it 2 mm wider.'});
