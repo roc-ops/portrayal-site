@@ -4606,8 +4606,10 @@ def check_add_staged_relay(page, base):
         return bad + [f"relay: a relay started after the page was not found within 20 s (the page says {says()!r})"]
     if "Waiting for your AI to start" not in says():
         bad.append(f"relay: with a relay and no AI yet the page says {says()!r}")
-    # The relay is given every tool at once; the page refuses what is not open.
-    if not until(lambda: relay["tools"] is not None) or relay["tools"][:4] != TOOLS or relay["tools"][-2:] != ["finish_proposal", "submit_stage_for_review"] or "set_panel" not in relay["tools"] \
+    # The relay is given every tool at once, a side run's among them; the page refuses what is not open.
+    if not until(lambda: relay["tools"] is not None) or relay["tools"][:4] != TOOLS or relay["tools"][-1] != "submit_stage_for_review" or "set_panel" not in relay["tools"] \
+            or not {"remove_components", "build_component", "set_part_body", "draw_part_shape"} <= set(relay["tools"]) \
+            or not {"set_bay", "leave_face_out", "state_face", "cite_ports", "finish_proposal"} <= set(relay["tools"]) \
             or len(set(relay["tools"])) != len(relay["tools"]) or "underlay_measure" not in relay["tools"]:
         bad.append(f"relay: the relay is given {relay['tools']}")
     given = relay["tools"]
@@ -4761,33 +4763,7 @@ def datasheet_pdf():
     return out
 
 
-# A shared candidate's two files, as an agent hands them in: a cage for a port
-# whose standard the registry does not hold, made up for this check.
-STAGED_CANDIDATE_CONTRACT = """format: 1
-kind: component
-name: osfp-xd
-version: 1.0.0
-class: port
-profile: networking
-description: >-
-  A made-up OSFP-XD cage cutout, for the staged page's check: a dark opening
-  with a collar round it.
-size: {w: 14.5, h: 10.0}
-size-confidence: {w: estimated, h: estimated}
-provenance:
-  size: estimated - a check's fixture; no document states it
-elements:
-  opening: {at: [0.0, 0.0], size: [14.5, 10.0], class: cutout}
-skins: [default]
-"""
-STAGED_CANDIDATE_SKIN = """<svg xmlns="http://www.w3.org/2000/svg" width="14.5mm" height="10mm" viewBox="0 0 14.5 10">
-  <rect id="opening" x="0" y="0" width="14.5" height="10" rx="0.3" fill="#17191c"/>
-  <path id="collar" fill-rule="evenodd" fill="#8a4fd0" d="M 0.05 0.05 h 14.4 v 9.9 h -14.4 z M 0.75 0.75 h 13 v 8.5 h -13 z"/>
-</svg>
-"""
-
-
-@extra("add-staged.html builds every stage, from the sources to the audit, with a stand-in agent: the documents read in the tab, the provider notice once, the facts with their pages, the stop and the notice, the figure chosen and aligned by tools, the chat both ways, the drawing after each call, fade and flip, the action list, the stage reviews, the same stage and review after a reload, each opening as it is added with overlap and edge checks, a click on a part naming it in the next message, silkscreen left out by the renderer, library parts and a shared candidate placed through the parts check with the notice once, each review's table, the rear built by the same stages with its own figure and a supply bay, the four other faces stated, the audit with every port beside its source, each face beside its source at one scale and the device in 3D ending in a clean proposal, and an approved stage reopened with only the failing later stages coming back")
+@extra("add-staged.html builds every stage, from the sources to the audit, with a stand-in agent: the documents read in the tab, the provider notice once, the facts with their pages, the stop and the notice, the figure chosen and aligned by tools, the chat both ways, the drawing after each call, fade and flip, the action list, the stage reviews, the same stage and review after a reload, each opening as it is added with overlap and edge checks, a click on a part naming it in the next message, silkscreen left out by the renderer, library parts placed through the parts check, a shared candidate built in a side run with stage reviews of its own and then placed, the notice once, each review's table, the rear built by the same stages with its own figure and a supply bay, the four other faces stated, the audit with every port beside its source, each face beside its source at one scale and the device in 3D ending in a clean proposal, and an approved stage reopened with only the failing later stages coming back")
 def check_add_staged(page, base):
     bad = []
     page.on("pageerror", lambda e: bad.append(f"staged: uncaught {e}"))
@@ -5352,9 +5328,86 @@ def check_add_staged(page, base):
     got = agent("submit_stage_for_review")
     if "components-parts-checked" not in [f.get("check") for f in got.get("result", {}).get("failures", [])]:
         bad.append(f"staged: a shared candidate with no contract and skin went to review: {got.get('result', {}).get('failures')}")
-    got = agent("add_candidate", {"ref": "acme/osfp-xd@1", "contract": STAGED_CANDIDATE_CONTRACT, "skin": STAGED_CANDIDATE_SKIN})
-    if (got.get("result") or {}).get("marks") != ["shared candidate", "new standard needed"]:
-        bad.append(f"staged: the candidate's files were not taken with its marks: {got}")
+    # 14b. THE CANDIDATE IS BUILT IN A SIDE RUN (Portrayal #1997): stages of its
+    # own inside this one, each with a stage review. The components stage waits,
+    # the page says which part the open stage is of, and each review shows the
+    # part alone, as an image. After the last approval the work is back here.
+    got = agent("build_component", {"ref": "acme/osfp-xd@1"})
+    if (got.get("result") or {}).get("marks") != ["shared candidate", "new standard needed"] or got["result"].get("stage") != "part-body":
+        return bad + [f"staged: the side run for the candidate did not open with its marks: {got}"]
+    page.wait_for_selector("#stagedStage[data-stage='part-body'][data-part='acme/osfp-xd@1'][data-state='open']", timeout=READY_MS)
+    if "acme/osfp-xd@1" not in page.text_content("#stagedStageTitle"):
+        bad.append(f"staged: the heading of a part's stage does not name the part: {page.text_content('#stagedStageTitle')!r}")
+    if stages()[5] != ["components", "paused"] or "waiting while a part is built" not in page.text_content("#stagedStages li[data-stage='components']"):
+        bad.append(f"staged: the components stage is not shown waiting for the part: {stages()[5]}")
+    runs = lambda: page.evaluate("""() => [...document.querySelectorAll('#stagedRunList > li')].map(n => [n.dataset.part, n.dataset.state,
+        [...n.querySelectorAll('.staged-run-stages li')].map(x => [x.dataset.stage, x.dataset.state])])""")
+    if runs() != [["acme/osfp-xd@1", "open", [["part-body", "open"], ["part-face", "waiting"]]]]:
+        bad.append(f"staged: the parts built for this device are listed as {runs()}")
+    if tools() != ["set_part_body", "set_part_element", "remove_part_elements", "drop_component", "submit_stage_for_review"]:
+        bad.append(f"staged: the tools of the part's first stage are {tools()}")
+    if "waits while the part acme/osfp-xd@1 is built" not in agent("set_group", {"id": "x", "term": "Port", "role": "traffic"}).get("refused", ""):
+        bad.append("staged: a tool of the components stage ran while a part was being built")
+    got = agent("submit_stage_for_review")
+    if [f.get("check") for f in got.get("result", {}).get("failures", [])] != ["part-stated"]:
+        bad.append(f"staged: a part with nothing stated went to review: {got.get('result')}")
+    agent("set_part_body", {"class": "port", "w": 14.5, "h": 10, "description": "A made-up OSFP-XD cage cutout, for the staged page's check.",
+                            "source": "a check's fixture; no document states it", "confidence": "estimated"})
+    agent("set_part_element", {"id": "opening", "x": 0, "y": 0, "w": 14.5, "h": 10, "class": "cutout"})
+    got = agent("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "open":
+        return bad + [f"staged: the part's body did not open its review under the library's own lint: {got.get('result', {}).get('failures')}"]
+    page.wait_for_selector("#stagedReview[data-stage='part-body'][data-part='acme/osfp-xd@1']:not([hidden])", timeout=READY_MS)
+    page.wait_for_selector("#stagedReviewShows[data-shown]", timeout=READY_MS)
+    if "acme/osfp-xd@1, shown alone" not in page.text_content("#stagedReviewPart"):
+        bad.append(f"staged: the review of a part does not say which part it is of: {page.text_content('#stagedReviewPart')!r}")
+    # the picture is an image of the part's skin, and it really draws: the dark opening fills it
+    picture = lambda shows: page.evaluate("""async id => { const i = document.querySelector(`#stagedReviewShows li[data-shows="${id}"] img.staged-part-picture`);
+        if (!i) return null; await i.decode();
+        const c = document.createElement('canvas'); c.width = 145; c.height = 100; const g = c.getContext('2d');
+        g.drawImage(i, 0, 0, c.width, c.height);
+        const d = g.getImageData(0, 0, c.width, c.height).data; let dark = 0, purple = 0;
+        for (let k = 0; k < d.length; k += 4) { if (d[k] < 60 && d[k + 1] < 60 && d[k + 2] < 60) dark++; if (d[k] > 100 && d[k + 2] > 150 && d[k + 1] < 120) purple++; }
+        return {src: i.src.slice(0, 5), dark, purple, total: c.width * c.height, markup: !!document.querySelector('#stagedReviewShows svg')}; }""", shows)
+    got = picture("part-outline")
+    if not got or got["src"] != "blob:" or got["markup"] or got["dark"] < 0.9 * got["total"] or got["purple"]:
+        bad.append(f"staged: the body's review does not show the bare part as an image: {got}")
+    if table("part-figures") != [["Part", "acme/osfp-xd@1, a component that is placed"],
+                                 ["Shared candidate", "in place of osfp-xd: shared candidate, new standard needed"], ["Class", "port"],
+                                 ["Size", "14.5 x 10 mm"], ["Source", "a check's fixture; no document states it (estimated)"],
+                                 ["Element opening", "cutout, 14.5 x 10 mm, at 0, 0 mm"]]:
+        bad.append(f"staged: the body review's table reads {table('part-figures')}")
+    got = approve()
+    if got != {"type": "verdict", "stage": "part-body", "part": "acme/osfp-xd@1", "approved": True, "next": "part-face"}:
+        bad.append(f"staged: the approval of the part's body reached the agent as {got}")
+    page.wait_for_selector("#stagedStage[data-stage='part-face'][data-state='open']", timeout=READY_MS)
+    if "approved and protected" not in agent("set_part_body", {"class": "port", "w": 20, "h": 10, "description": "x", "source": "x"}).get("refused", ""):
+        bad.append("staged: the part's approved body could be changed from its next stage")
+    if [f.get("check") for f in agent("submit_stage_for_review").get("result", {}).get("failures", [])] != ["part-drawn"]:
+        bad.append("staged: a part with nothing drawn on its face went to review")
+    agent("draw_part_shape", {"id": "collar", "shape": "path", "x": 0, "y": 0, "stroke": "#8a4fd0", "width": 1.4,
+                              "path": "M 0.7 0.7 h 13.1 v 8.6 h -13.1 z"})
+    if agent("submit_stage_for_review").get("result", {}).get("review") != "open":
+        return bad + ["staged: the part's face did not open its review"]
+    page.wait_for_selector("#stagedReview[data-stage='part-face']:not([hidden])", timeout=READY_MS)
+    page.wait_for_selector("#stagedReviewShows[data-shown]", timeout=READY_MS)
+    got = picture("part-drawing")
+    if not got or got["purple"] < 0.15 * got["total"] or got["dark"] < 0.4 * got["total"]:
+        bad.append(f"staged: the face's review does not show the collar drawn on the part: {got}")
+    if table("part-shapes") != [["Shapes and texts", "1"], ["collar", "a path, at 0, 0 mm, outlined #8a4fd0"]]:
+        bad.append(f"staged: the face review's table reads {table('part-shapes')}")
+    got = approve()
+    if (got.get("stage"), got.get("part"), got.get("next"), got.get("built")) != ("part-face", "acme/osfp-xd@1", "components", {"part": "acme/osfp-xd@1", "run": "component"}):
+        bad.append(f"staged: the approval that finishes the part reached the agent as {got}")
+    page.wait_for_selector("#stagedStage[data-stage='components'][data-state='open']", timeout=READY_MS)
+    if runs() != [["acme/osfp-xd@1", "built", [["part-body", "approved"], ["part-face", "approved"]]]] \
+            or page.locator("#stagedRunList [data-reopen-part]").count() != 2:
+        bad.append(f"staged: the built part is listed as {runs()}, or its stages cannot be reopened")
+    if "The part is built." not in chat()[-1][1]:
+        bad.append(f"staged: the chat does not say the part is built: {chat()[-1]}")
+    boxes = page.evaluate("() => window.addStaged.session.view().files.map(f => f.box)")
+    if boxes != ["device", "component", "skin"]:
+        bad.append(f"staged: the built part does not travel with the proposal: {boxes}")
     drawn(actions())
     areas = page.evaluate("() => [...document.querySelectorAll('#stagedDrawing .staged-part')].map(n => n.dataset.kind)")
     if areas.count("component") != 5 or areas.index("component") < len(areas) - 5:

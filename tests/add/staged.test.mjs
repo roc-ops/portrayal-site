@@ -510,8 +510,12 @@ test('every tool the session can ever offer is listed once, for a connection tha
   assert.deepEqual(names, [...SOURCE_TOOLS.slice(0, -1), 'set_panel', 'set_ears', 'add_kit', 'remove_kit',
     'set_cutout', 'add_cutout_row', 'move_cutouts', 'remove_cutouts', 'no_cutouts',
     'set_legend', 'add_legend_row', 'set_mark', 'move_legends', 'remove_legends',
-    'check_parts', 'add_candidate', 'set_group', 'place_component', 'fill_cutouts', 'set_bay', 'move_components', 'remove_components',
+    'check_parts', 'build_component', 'set_group', 'place_component', 'fill_cutouts', 'set_bay', 'move_components', 'remove_components',
+    // the rear, the other four faces and the audit (Portrayal #1996)
     'leave_face_out', 'state_face', 'cite_ports', 'finish_proposal',
+    // the side run's own stages (Portrayal #1997): the part's body, then its face
+    'set_part_body', 'set_part_element', 'remove_part_elements', 'drop_component',
+    'draw_part_shape', 'print_part_text', 'move_part_drawing', 'remove_part_drawing', 'plain_part_face',
     'submit_stage_for_review']);
 });
 
@@ -561,7 +565,6 @@ test('the action list says what was printed and what was placed, and outlines ea
   await s.call('set_group', {id: 'sfp-plus', term: 'Port', role: 'traffic', attrs: {media: 'sfp-plus', speed: '10g'}});
   await s.call('fill_cutouts', {ids: ['p1', 'p2'], ref: 'std/sfp@1', group: 'sfp-plus'});
   await s.call('place_component', {id: 'p3', ref: 'acme/osfp-xd@1', x: 78, y: 12});
-  await s.call('add_candidate', {ref: 'acme/osfp-xd@1', contract: 'format: 1\n', skin: '<svg xmlns="http://www.w3.org/2000/svg"/>'});
   await s.call('move_components', {ids: ['p3'], dx: 0.1});
   await s.call('remove_components', {ids: ['p3']});
   assert.deepEqual(s.view().actions.map(a => [a.words, a.detail, a.change?.box ?? null]), [
@@ -569,13 +572,11 @@ test('the action list says what was printed and what was placed, and outlines ea
     ['set_group: sfp-plus, Port, traffic, numbered from 1', '', null],
     ['fill_cutouts: std/sfp@1 in p1 and p2', '2 parts on the front face', {x: 46, y: 12, w: 30.5, h: 10}],
     ['place_component: p3, acme/osfp-xd@1 at 78, 12', '3 parts on the front face', {x: 78, y: 12, w: 14.5, h: 10}],
-    ['add_candidate: acme/osfp-xd@1, in place of osfp-xd', 'shared candidate, new standard needed', null],
-    // nobody can say the candidate's size, so it is outlined by the opening it is in
+    // the candidate is not built yet (tests/add/staged-side-run.test.mjs builds one), so nobody can say its
+    // size, and it is outlined by the opening it is in
     ['move_components: p3 moved 0.1 mm right, 0 mm down', '3 parts on the front face', {x: 78, y: 12, w: 14.5, h: 10}],
     ['remove_components: p3', '2 parts on the front face', null],
   ]);
-  // the candidate's two files are part of what the page draws and checks
-  assert.deepEqual(s.view().files.map(f => f.box), ['device', 'component', 'skin']);
 });
 
 test('the person clicks a part to point at it, and their next message names it for the agent', async () => {

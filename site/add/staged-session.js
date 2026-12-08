@@ -24,7 +24,9 @@
 //                         the next thing from the person, or null when the
 //                         time runs out: {type: 'message', text, pointed?}, or
 //                         {type: 'verdict', stage, approved: true, next} or
-//                         {type: 'verdict', stage, approved: false, notes}, or
+//                         {type: 'verdict', stage, approved: false, notes}
+//                         (with `part` for a stage of a side run, and `built`
+//                         and `say` when the approval finished the part), or
 //                         {type: 'reopened', stage, closed, kept, say}
 //   s.say(text)           the agent's words, onto the page's chat
 //   s.note(text)          the connection's own words onto the chat, not the
@@ -40,7 +42,7 @@
 //
 // FOR THE PAGE
 //   s.on(fn)              fn(view) after every change; returns the unsubscribe
-//   s.view()              {notice, work, device, stage, stages, review, actions, files,
+//   s.view()              {notice, work, device, stage, stages, runs, part, review, actions, files,
 //                         sources, candidates, pointable, pointed, underlay,
 //                         told, chat}. `work` is a number
 //                         that changes only when the person starts over: a
@@ -48,7 +50,13 @@
 //                         is not that: it goes from null to a name in the
 //                         middle of a work, and may be corrected. `stages` is
 //                         every stage in order, {id, title, state: 'approved'
-//                         | 'open' | 'review' | 'waiting'}. `review` is the kit's
+//                         | 'open' | 'review' | 'waiting' | 'paused'}. `runs` is
+//                         the side runs, the kit's build.runs(): each part the
+//                         library lacks that is being built or is built, with
+//                         its own stages. While one is open, `stage` and
+//                         `review` are the run's (each has `part`), the
+//                         device's stage that waits for it is `paused`, and
+//                         `part` is the part as its tools hold it. `review` is the kit's
 //                         open stage review or null, and is the only thing the
 //                         page shows a review from. `sources` is the kit's
 //                         build.sources(): the facts, the gaps, the figure, the
@@ -69,6 +77,8 @@
 //   s.verdict({approved: true}) or s.verdict({notes})
 //                         the person's answer to the open review; the kit's
 //                         answer comes back, and the agent is given the verdict
+//   s.reopen(stage, {part})
+//                         the same for an approved stage of a built part
 //   s.reopen(stage)       the person opens an approved stage again; the kit's
 //                         answer comes back, and the agent is given
 //                         {type: 'reopened', stage, closed, kept, say}. The
@@ -268,15 +278,21 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
     const later = build.review()?.later ?? [];
     const r = build.verdict(answer);
     if (!r.ok) return r;
-    const stage = r.approved ? build.record().actions.at(-1).stage : r.stage;
-    const name = `${capitalise(stage)} stage`;
+    const done = build.record().actions.at(-1);
+    const stage = r.approved ? done.stage : r.stage;
+    // a stage of a side run is named with the part it builds
+    const part = done.part ?? null;
+    const name = `${capitalise(stage)} stage${part ? ` of ${part}` : ''}`;
+    const built = !r.built ? null : {built: r.built,
+      say: `The part ${r.built.part} is built, and the ${r.next} stage is open again. Place the part with the tools of that stage.`};
     // the later stages an approval sent back, each with the failures the agent is to fix
     const returned = (r.returned ?? []).map(id => ({stage: id, failures: later.find(l => l.stage === id).failures}));
     const back = !returned.length ? '' : ` The ${r.returned.join(' and ')} ${returned.length > 1 ? 'stages come' : 'stage comes'} back to review: `
       + `${returned.length > 1 ? 'their' : 'its'} checks now fail.`;
-    chat.push({from: 'review', text: r.approved ? `${name} approved.${back}` : `${name}, not approved: ${r.notes}`});
-    deliver(r.approved ? {type: 'verdict', stage, approved: true, next: r.next, ...(returned.length ? {returned} : {})}
-      : {type: 'verdict', stage, approved: false, notes: r.notes});
+    chat.push({from: 'review', text: r.approved ? `${name} approved.${back}${built ? ' The part is built.' : ''}` : `${name}, not approved: ${r.notes}`});
+    const of = part ? {part} : {};
+    deliver(r.approved ? {type: 'verdict', stage, ...of, approved: true, next: r.next, ...(returned.length ? {returned} : {}), ...built}
+      : {type: 'verdict', stage, ...of, approved: false, notes: r.notes});
     changed();
     return r;
   }
@@ -284,14 +300,18 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
   // THE PERSON REOPENS AN APPROVED STAGE (Portrayal #1994). It is theirs to do,
   // as a verdict is: no tool does it. The agent is told through next, like a
   // verdict, and the stages after the reopened one stay approved.
-  function reopen(stage) {
+  // A stage of a built part is reopened by its id and the part's ref
+  // (Portrayal #1997): that goes back into the part's side run.
+  function reopen(stage, {part} = {}) {
     if (held) return {ok: false, refused: HELD};
-    const r = build.reopen(stage);
+    const r = build.reopen(stage, part ? {part} : undefined);
     if (!r.ok) return r;
-    chat.push({from: 'review', text: `${capitalise(r.reopened)} stage reopened.`});
-    deliver({type: 'reopened', stage: r.reopened, closed: r.closed, kept: r.kept,
-      say: `The person reopened the ${r.reopened} stage, and its tools work again. Ask what to change if they have not said, `
+    const of = r.part ? ` of ${r.part}` : '';
+    chat.push({from: 'review', text: `${capitalise(r.reopened)} stage${of} reopened.`});
+    deliver({type: 'reopened', stage: r.reopened, ...(r.part ? {part: r.part} : {}), closed: r.closed, kept: r.kept,
+      say: `The person reopened the ${r.reopened} stage${of}, and its tools work again. Ask what to change if they have not said, `
         + 'make the change, then submit the stage for review.'
+        + (r.left ? ` The part ${r.left} was being built: its side run is left as it stands, and build_component goes back into it.` : '')
         + (r.closed ? ` The review of the ${r.closed} stage was closed: submit that stage again when it is open.` : '')
         + (r.kept.length ? ` The ${r.kept.join(' and ')} ${r.kept.length > 1 ? 'stages stay' : 'stage stays'} approved, and `
           + `${r.kept.length > 1 ? 'their' : 'its'} checks run again when you submit.` : '')});
@@ -320,8 +340,10 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
   // on once every stage is approved.
   function listed() {
     const record = build.record();
-    const stage = build.stage()?.id ?? record.actions.at(-1)?.stage ?? null;
-    return stage ? stageActions(record, stage) : [];
+    const open = build.stage();
+    const stage = open?.id ?? record.actions.at(-1)?.stage ?? null;
+    // a stage of a side run lists the actions made on its own part
+    return stage ? stageActions(record, stage, open?.part ?? null) : [];
   }
 
   let notice = '';
@@ -364,6 +386,8 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
       device: build.record().device,
       stage: build.stage(),
       stages: build.stages(),
+      runs: build.runs(),
+      part: build.part(build.review()?.part ?? build.stage()?.part),
       review: build.review(),
       actions: listed(),
       files: build.files(),
@@ -399,7 +423,7 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
       // words, the ones that are not open). A tool a later stage offers again
       // is listed once.
       if (all) {
-        const every = new Map(stages.stages.flatMap(s => s.tools).map(t => [t.name, t]));
+        const every = new Map([...stages.stages, ...(stages['side-runs'] ?? []).flatMap(r => r.stages)].flatMap(s => s.tools).map(t => [t.name, t]));
         return [...(withChat ? CHAT_TOOLS : []), ...every.values(), SUBMIT_TOOL];
       }
       const own = held ? [] : build.tools();
