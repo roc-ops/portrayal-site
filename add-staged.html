@@ -1,0 +1,189 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex">
+<!-- A visitor's datasheet is opened in this tab. This policy is the browser's
+     own refusal to send it anywhere: the page may ask this site for its static
+     files and the Pyodide CDN for the Python runtime the checks run in, and
+     nothing else. The connection tickets (Portrayal #1990, #1991) add the one
+     address each of them calls. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'wasm-unsafe-eval' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; img-src 'self' blob: data:; font-src 'self' blob: data: https://fonts.gstatic.com; worker-src 'self' blob:; connect-src 'self' https://cdn.jsdelivr.net; form-action 'none'">
+<title>Portrayal — add a device, in stages</title>
+<!--
+  ADD A DEVICE, STAGED (Portrayal #1989, spec #1984). A temporary address: the
+  page is not deployed and no menu links it. Ticket #1998 moves it to add.html
+  and removes the paste flow there.
+-->
+<link rel="icon" href="brand/favicon.svg" type="image/svg+xml">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wght@500;600;700;800&family=IBM+Plex+Mono:wght@400;500;600&family=IBM+Plex+Sans:wght@400;500;600&display=swap">
+<link rel="stylesheet" href="brand/tokens.css">
+<link rel="stylesheet" href="site/site.css">
+<link rel="stylesheet" href="site/add/staged.css">
+</head>
+<body>
+
+<a class="skip" href="#stagedSay">Skip to the chat box</a>
+
+<header class="masthead">
+  <div class="wrap masthead-in">
+    <a class="brand" href="index.html">
+      <img src="brand/portrayal-mark.svg" alt="" width="26" height="26">
+      <span class="brand-name">portrayal<span class="tld">.dev</span></span>
+    </a>
+    <nav class="masthead-nav">
+      <a href="index.html#showcase">Showcase</a>
+      <a href="explorer.html">Explorer</a>
+      <a href="rack.html">Rack Builder</a>
+      <a href="components.html">Components</a>
+    <a href="annotate.html">Annotate</a>
+      <details class="navmenu">
+        <summary>Export</summary>
+        <div class="navmenu-items">
+          <a href="exporter.html">DCIM export<span class="hint">NetBox &amp; Nautobot device types</span></a>
+          <a href="drawio.html">draw.io export<span class="hint">shape library and rack elevations</span></a>
+          <a href="drawio.html#omnigraffle">OmniGraffle export<span class="hint">stencils with named ports</span></a>
+        <a href="drawings.html">Drawings<span class="hint">the compiled SVGs, as a zip</span></a>
+        </div>
+      </details>
+      <details class="navmenu" data-docs>
+        <summary>Docs</summary>
+        <div class="navmenu-items">
+          <a href="schema.html">Schema<span class="hint">the manifest, component and listing contracts</span></a>
+          <a href="lint.html">Lint rules<span class="hint">what the linter checks, and why</span></a>
+          <a href="kit.html">Using the kit<span class="hint">2D, 3D and export in your own pages</span></a>
+          <a href="contribute.html">Contributing<span class="hint">add a device, request one, fix the tools</span></a>
+        </div>
+      </details>
+      <a class="gh" href="https://github.com/roc-ops/Portrayal">GitHub</a>
+      <a class="nav-sponsor" href="https://www.rocnetsupply.com/" aria-label="Sponsored by RocNet Supply">
+        <span class="nav-sponsor-label">Sponsored by</span>
+        <img class="on-dark" src="brand/sponsor/RocNet-Primary-Logo-white.svg" alt="" width="53" height="32">
+        <img class="on-light" src="brand/sponsor/RocNet-Primary-Logo.svg" alt="" width="53" height="32">
+      </a>
+    </nav>
+  </div>
+</header>
+
+<main>
+  <section class="section" style="border-top:none">
+    <div class="wrap">
+      <div class="section-head">
+        <p class="eyebrow">Add a device</p>
+        <h1 style="font-size:clamp(1.6rem,3.4vw,2.2rem);font-weight:800;letter-spacing:-0.04em">Build a device in stages.</h1>
+        <p class="sub">
+          Your AI builds the device one stage at a time, drawn over a figure
+          from your own documents, and stops at the end of every stage for your
+          review. Your work is saved in this browser after every step.
+        </p>
+      </div>
+
+      <p class="staged-notice" id="stagedNotice" role="status" hidden></p>
+
+      <form class="show staged-start" id="stagedStartForm" hidden>
+        <h2>Which device?</h2>
+        <label>Manufacturer <input id="stagedManufacturer" autocomplete="off" required></label>
+        <label>Model <input id="stagedModel" autocomplete="off" required></label>
+        <button type="submit" class="staged-button" id="stagedStart">Start</button>
+        <p class="staged-hint" id="stagedStartWhy" role="status"></p>
+      </form>
+
+      <div class="show staged-shell" id="stagedShell" hidden>
+        <div class="staged-left">
+          <div class="staged-head" id="stagedStage" aria-live="polite">
+            <h2 id="stagedStageTitle"></h2>
+            <p id="stagedStageSays"></p>
+            <button type="button" class="staged-link" id="stagedNew">Start another device</button>
+          </div>
+
+          <div class="staged-controls">
+            <label>Figure <input type="file" id="stagedSource" accept="application/pdf,image/*"></label>
+            <label>Page <input type="number" id="stagedSourcePage" min="1" value="1"></label>
+            <label class="staged-fade">Figure <input type="range" id="stagedFade" min="0" max="100" value="35" aria-label="Fade between the figure and the model"> Model</label>
+            <button type="button" class="staged-button" id="stagedFlip" aria-pressed="false" title="Flip between the figure and the model (F)">Flip</button>
+            <label><input type="checkbox" id="stagedSilk" checked> Silkscreen</label>
+          </div>
+          <p class="staged-hint" id="stagedUnderlayStatus" role="status">No figure is open. The file you choose is read in this tab and is sent nowhere.</p>
+
+          <div class="staged-drawing" id="stagedDrawing" data-record="0"></div>
+          <p class="staged-hint" id="stagedDrawStatus" role="status"></p>
+        </div>
+
+        <div class="staged-right">
+          <section class="staged-review" id="stagedReview" hidden aria-labelledby="stagedReviewTitle">
+            <h2 id="stagedReviewTitle">Stage review</h2>
+            <p id="stagedReviewSays"></p>
+            <ul id="stagedReviewShows"></ul>
+            <ul class="staged-failures" id="stagedReviewFailures"></ul>
+            <div class="staged-review-actions">
+              <button type="button" class="staged-button staged-approve" id="stagedApprove">Approve</button>
+            </div>
+            <label for="stagedNotes">Or say what is wrong, in plain words</label>
+            <textarea id="stagedNotes" rows="3" placeholder="The panel is about 2 mm too wide."></textarea>
+            <button type="button" class="staged-button" id="stagedSendNotes">Send notes</button>
+            <p class="staged-hint" id="stagedReviewWhy" role="status"></p>
+          </section>
+
+          <section aria-labelledby="stagedActionsTitle">
+            <h2 id="stagedActionsTitle">What the agent did in this stage</h2>
+            <ol class="staged-actions" id="stagedActions"></ol>
+            <p class="staged-hint" id="stagedActionDetail" role="status"></p>
+          </section>
+
+          <section aria-labelledby="stagedChatTitle">
+            <h2 id="stagedChatTitle">Chat</h2>
+            <div class="staged-chat" id="stagedChat" role="log" aria-live="polite"></div>
+            <form class="staged-chat-form" id="stagedChatForm">
+              <label class="visually-hidden" for="stagedSay">Message to the agent</label>
+              <textarea id="stagedSay" rows="2" placeholder="Type to your AI"></textarea>
+              <button type="submit" class="staged-button" id="stagedSend">Send</button>
+            </form>
+          </section>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer class="footer">
+  <div class="wrap footer-in">
+    <div class="footer-brand">
+      <img src="brand/portrayal-mark-16.svg" alt="" width="16" height="16">
+      <span>portrayal<span class="tld">.dev</span></span>
+    </div>
+    <p>
+      The checks are Portrayal's own, Apache-2.0, and run in your browser.
+    </p>
+    <p class="footer-tools"><a href="schema.html">Schema</a> · <a href="lint.html">Lint rules</a> · <a href="kit.html">Using the kit</a> · <a href="contribute.html">Contributing</a></p>
+    <p><a href="https://github.com/roc-ops/Portrayal">github.com/roc-ops/Portrayal</a> · <a href="https://x.com/portrayaldev">@portrayaldev on X</a></p>
+    <a class="footer-sponsor" href="https://www.rocnetsupply.com/">
+      <img class="on-dark" src="brand/sponsor/RocNet-Primary-Logo-white.svg" alt="" width="60" height="36">
+      <img class="on-light" src="brand/sponsor/RocNet-Primary-Logo.svg" alt="" width="60" height="36">
+      <span>Sponsored by RocNet Supply</span>
+    </a>
+  </div>
+</footer>
+
+<script type="module" src="site/add/staged-page.js"></script>
+<script>
+// Close the export menu on Escape or on a click outside it. <details> handles
+// opening, keyboard focus and the disclosure semantics on its own; these are the
+// two behaviors a nav menu needs that it does not give you.
+document.addEventListener('click', e => {
+  for (const d of document.querySelectorAll('details.navmenu[open]')) {
+    if (!d.contains(e.target)) d.open = false;
+  }
+});
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape') return;
+  for (const d of document.querySelectorAll('details.navmenu[open]')) {
+    d.open = false;
+    d.querySelector('summary')?.focus();
+  }
+});
+</script>
+</body>
+</html>
