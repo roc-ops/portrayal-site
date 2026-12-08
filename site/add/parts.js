@@ -6,7 +6,7 @@
 export const GROUP_LABEL = {
   'in-library': 'In the library',
   'new-vendor-component': 'New vendor part',
-  'new-shared-component': 'Needs its own pull request',
+  'shared-candidate': 'Shared candidate',
   'unsure': 'Unsure',
 };
 
@@ -34,6 +34,12 @@ export function partsSummary(answer) {
       : 'Stop: a line below needs its own pull request first. Ask a maintainer before writing the device.';
   }
   const flags = [];
+  // Format 2 (Portrayal #1985): a part the library lacks no longer stops the
+  // device. It is built with the proposal as a shared candidate and flagged.
+  for (const c of answer.sharedCandidates ?? []) {
+    flags.push(`${c.ref ?? 'A part'} is a shared candidate for ${c.for}${c.newStandard ? ', which also needs a new standard' : ''}. `
+      + 'That does not stop the device: it is built with the proposal, and a maintainer may redraw it.');
+  }
   for (const v of answer.unknownVendors ?? []) {
     flags.push(`${v} is not a vendor in the library yet. That does not stop the device: a maintainer adds the vendor when the proposal is finished.`);
   }
@@ -58,8 +64,10 @@ export function lineAdvice(line) {
     // the page lists line.candidates under this
     return line.more ? `Pick one of these, or ask a maintainer about the ${line.more} more that fit:` : 'Pick one of these:';
   }
-  if (line.blocking || line.group === 'new-shared-component') {
-    return 'Needs its own pull request first: the device waits for it.';
+  if (line.group === 'shared-candidate') {
+    return line.ref
+      ? `Write ${line.ref} with the proposal, as a shared candidate for ${line.candidateFor}; a maintainer may redraw it.`
+      : `Write it with the proposal under the vendor's namespace, as a shared candidate for ${line.candidateFor}.`;
   }
   if (line.group === 'new-vendor-component' && line.ref) return `Write ${line.ref} with the proposal, as a new part of the vendor's.`;
   if (line.ref) return `Write ${line.ref}.`;

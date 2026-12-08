@@ -40,7 +40,7 @@ export const proposalDist = kit.proposalDist;
 // The parts check (#1951) reads components.json, vendors.json and
 // standards.json from the build's dist folder, DIST_URL.
 
-// partsCheck(text, options) -> the parts answer (format 1). Plain JavaScript,
+// partsCheck(text, options) -> the parts answer (format 2). Plain JavaScript,
 // no Python: it needs no warmUp.
 export const partsCheck = (text, options = {}) => kit.partsCheck(text, {distUrl: DIST_URL, ...options});
 

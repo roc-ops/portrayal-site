@@ -15,9 +15,9 @@ const answerFor = name => partsCheck(fixture(name), {distUrl: DIST_URL});
 
 test('the parts check ran over the vendored index (not vacuously)', async () => {
   const a = await answerFor('all-in-library.txt');
-  assert.equal(a.format, 1);
+  assert.equal(a.format, 2);
   assert.equal(a.lines.length, 3);
-  assert.deepEqual(a.counts, {'in-library': 3, 'new-vendor-component': 0, 'new-shared-component': 0, 'unsure': 0});
+  assert.deepEqual(a.counts, {'in-library': 3, 'new-vendor-component': 0, 'shared-candidate': 0, 'unsure': 0});
 });
 
 test('every group the kit can answer has words on the page', async () => {
@@ -31,12 +31,11 @@ test('an all-in-library list neither stops nor flags anything', async () => {
   assert.deepEqual(s.flags, []);
 });
 
-test('a blocked list says it stops, and names the new standard and the new shared part', async () => {
+test('a part the library lacks stops nothing: it is flagged as a shared candidate, with what it stands in for', async () => {
   const s = partsSummary(await answerFor('every-group.txt'));
-  assert.match(s.stop, /^Stop:/);
-  assert.match(s.stop, /osfp-xd/);
-  assert.match(s.stop, /common\/fan-77mm-acme/);
-  assert.match(s.stop, /its own pull request/);
+  assert.equal(s.stop, '');
+  assert.ok(s.flags.some(f => /acme-networks\/fan-77mm-acme@1 is a shared candidate for common\/fan-77mm-acme/.test(f)), s.flags.join(' / '));
+  assert.ok(s.flags.some(f => /shared candidate for osfp-xd, which also needs a new standard/.test(f)), s.flags.join(' / '));
 });
 
 test('an unknown vendor and an unread line are flagged, not blocking', async () => {
@@ -61,7 +60,8 @@ test('a pick list longer than the kit sends says how many more there are', () =>
   assert.equal(lineAdvice(line), 'Pick one of these, or ask a maintainer about the 5 more that fit:');
 });
 
-test('a line that blocks says it needs its own pull request', () => {
-  assert.match(lineAdvice({group: 'new-shared-component', blocking: true, ref: null, reason: 'x'}),
-               /own pull request/);
+test('a shared candidate line says to write it under the vendor, and what it stands in for', async () => {
+  const a = await answerFor('every-group.txt');
+  assert.equal(lineAdvice(a.lines.find(l => l.n === 6)),
+               'Write acme-networks/fan-77mm-acme@1 with the proposal, as a shared candidate for common/fan-77mm-acme; a maintainer may redraw it.');
 });

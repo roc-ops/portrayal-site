@@ -30,12 +30,9 @@ test('prompt 2 for each parts fixture is under 8,000 characters and asks for fil
   }
 });
 
-test('a blocked answer puts prompt 2 in its STOP state; a clear one does not', async () => {
-  const blocked = promptTwoState(await partsCheck(fixture('parts/every-group.txt'), {distUrl: DIST_URL}));
-  assert.equal(blocked.stop, true);
-  assert.match(blocked.note, /^STOP:/);
-  assert.match(blocked.note, /left out/);
-  assert.match(blocked.copy, /STOP/);
+test('no parts answer puts prompt 2 in a STOP state: shared candidates do not stop it', async () => {
+  const candidates = promptTwoState(await partsCheck(fixture('parts/every-group.txt'), {distUrl: DIST_URL}));
+  assert.deepEqual(candidates, {stop: false, note: '', copy: 'Copy prompt 2'});
   const clear = promptTwoState(await partsCheck(fixture('parts/all-in-library.txt'), {distUrl: DIST_URL}));
   assert.deepEqual(clear, {stop: false, note: '', copy: 'Copy prompt 2'});
 });

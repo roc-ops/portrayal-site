@@ -68,16 +68,13 @@ test("the request names the vendor as the library does, and the device's model",
   assert.deepEqual(deviceNames('name: x1\n', null), {vendor: '', model: 'x1'});
 });
 
-test('a blocked parts answer turns both off, naming what stops the device', async () => {
+test('a parts answer with shared candidates leaves download and request on', async () => {
   const {readFileSync} = await import('node:fs');
   const {partsCheck, DIST_URL} = await import('../../site/add/kit.js');
   const text = readFileSync(new URL('./fixtures/parts/every-group.txt', import.meta.url), 'utf8');
   const answer = await partsCheck(text, {distUrl: DIST_URL});
-  const off = cleanState({problems: []}, answer);
-  assert.equal(off.clean, false);
-  assert.match(off.why, /STOP/);
-  assert.match(off.why, /osfp-xd/);
-  assert.match(off.why, /common\/fan-77mm-acme/);
+  assert.equal(answer.sharedCandidates.length, 2);
+  assert.deepEqual(cleanState({problems: []}, answer), {clean: true, why: ''});
   const clear = await partsCheck(readFileSync(new URL('./fixtures/parts/all-in-library.txt', import.meta.url), 'utf8'), {distUrl: DIST_URL});
   assert.deepEqual(cleanState({problems: []}, clear), {clean: true, why: ''});
   assert.deepEqual(cleanState({problems: []}, null), {clean: true, why: ''}, 'no parts list pasted: lint alone decides');
