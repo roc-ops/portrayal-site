@@ -4606,8 +4606,9 @@ def check_add_staged_relay(page, base):
         return bad + [f"relay: a relay started after the page was not found within 20 s (the page says {says()!r})"]
     if "Waiting for your AI to start" not in says():
         bad.append(f"relay: with a relay and no AI yet the page says {says()!r}")
-    # The relay is given every tool at once; the page refuses what is not open.
-    if not until(lambda: relay["tools"] is not None) or relay["tools"][:4] != TOOLS or relay["tools"][-2:] != ["remove_components", "submit_stage_for_review"] or "set_panel" not in relay["tools"] \
+    # The relay is given every tool at once, a side run's among them; the page refuses what is not open.
+    if not until(lambda: relay["tools"] is not None) or relay["tools"][:4] != TOOLS or relay["tools"][-1] != "submit_stage_for_review" or "set_panel" not in relay["tools"] \
+            or not {"remove_components", "build_component", "set_part_body", "draw_part_shape"} <= set(relay["tools"]) \
             or len(set(relay["tools"])) != len(relay["tools"]) or "underlay_measure" not in relay["tools"]:
         bad.append(f"relay: the relay is given {relay['tools']}")
     given = relay["tools"]
