@@ -3,9 +3,489 @@
  "attempts": 3,
  "stages": [
   {
+   "id": "sources",
+   "title": "The sources and the facts",
+   "produces": "The device's name in the library, its manufacturer and model, the facts read from the documents with the document and page of each, the facts that were not found listed as gaps, and the face-on figure aligned to millimetres as the source underlay.",
+   "output": [
+    "name",
+    "manufacturer",
+    "model",
+    "profile"
+   ],
+   "guide": "Before you draw anything: sort the sources",
+   "instructions": "Each kind of source may answer only certain questions. Mixing their roles is the\nmost repeated error in the library.\n\n| source | authoritative for | never use it for |\n|---|---|---|\n| **datasheet / spec table** | overall dimensions, RU, weight, port counts, the box's own power figure | positions; per-module power, which it almost never carries |\n| **install guide figure** | *what* is on a face and *how it is arranged*; port order; legends | absolute geometry: these figures are schematic and their aspect is wrong |\n| **install / reference guide appendix** | per-card and per-fan-tray power, and the ambient each figure assumes | anything the datasheet answers better |\n| **mechanical drawing** (vendor's, or hand-built from the hardware) | size and placement of every feature | colour, legend text |\n| **vendor 3D model** (GLB/glTF, STEP, USDZ) | size and placement of every feature, at CAD truth | which of two adjacent lamps belongs to which port, and anything the geometry does not name |\n| **photograph** | colour, finish, construction, confirmation of everything above; counts | measurement, unless something of known size is in frame |\n| **standards registry** (`spec/schemas/standards.yaml`) | cage and connector sizes | anything vendor-specific |\n\nWrite the source list into `provenance:` first, before a single number. Every\nnumber you write afterwards names its source at the moment you write it. That is\nwhat makes `maturity` honest, and what lets the next person know which figure\nto re-measure when something is wrong.\n\nAn entry is `{confidence, note}`, not a sentence. The `note` is the prose - what\nyou read and out of which figure - and `confidence` is the word, so that a rule\ncan ask what previously only a reader could answer. The eight words, used\nverbatim: `datasheet`, `drawing`, `measured`, `photo-measured`, `registry`,\n`borrowed`, `estimated`, `known-wrong`. Anything `estimated` keeps the device out\nof `verified`, and L15 now reads both the word and the note, so burying\n\"estimated\" in the middle of a paragraph no longer hides it.\n\n**Omit `confidence` rather than guess at it.** It is optional for exactly this\nreason: a figure whose standing you do not know is a figure whose standing\nnobody has written down, and L93 counts those so they can be worked through. A\nword chosen to make the count go down is the one outcome this field is against.\n\n### A vendor 3D model outranks every figure. Look for one first.\n\nProduct pages increasingly embed a 3D model to drive an in-page viewer, and it\nis often an export of the actual CAD: one mesh per physical part, at millimetre\nscale. Where one exists, port pitch, lamp positions, cage depths and screw\nlocations come off it directly and the panel gate below does not apply, because\nthere is no projection to be wrong about. Look on the product page for `.glb`,\n`.gltf`, `.usdz` or a `model-viewer` element before concluding you only have\nfigures. `spec/tools/intake/glb_parts.py` lists a model's parts with their\nworld-space boxes.\n\nExpect the datasheet's overall dimensions to disagree with the CAD body, and\nread the shape of the disagreement. If the three deltas are unequal per axis,\nthey are protrusions and mounting furniture outside the metal (handles, jack\nnoses, feet) and the CAD body is what you model. If they are equal, you have a\nscale or unit error and must stop.\n\nWhat CAD cannot tell you is anything with a name rather than a shape: which of\nfour adjacent lamps serves which cage, what an unlabelled boss is for. Geometry\nhas no labels. Those stay `vendor-silent` gaps no matter how good the mesh is.\n\n### The figures are already in the documents you hold. Extract them first.\n\nBefore searching the web, and before declaring a vendor silent about what a face\nlooks like, pull the figures out of the PDFs you have staged. Two vendor lines\nand some 250 components were modelled here before anyone did, and the documents\nturned out to hold over two thousand captioned figures: faceplate elevations\nwith every port numbered, isometric drawings showing ejectors and rails, LED\ncallout tables sitting under the drawing that names them.\n\n`spec/tools/intake/extract.py` converts a PDF into `working/images/<stem>/`\nwith each figure beside its caption, page and section. Use it rather than\n`pdfimages`: a figure without its caption is an image; a figure with \"Figure\n27: 1-Port 100-Gigabit Ethernet Modular Port Adapter with CFP2\" is evidence.\n\nTwo habits that keep the extraction honest:\n\n- **Save every picture first and classify second.** A filter that drops\n  pictures by size is shaped like the last vendor you looked at. A 1RU\n  faceplate is too short for a figure and too wide for a banner, so a size\n  filter drops it, and a datasheet that then returns zero figures reads exactly\n  like \"this vendor published no pictures\". Keep the rejects on disk and look\n  at a sample of what you dropped.\n- **A negative answer is only as good as the extraction's coverage.** Count\n  `^Figure \\d+:` in the document's text and compare it with what you captured.\n  \"No figure for this part\" means something very different at 62 of 62 than at\n  39 of 62.\n\n### A vendor stencil is a diagram symbol, not a drawing of the product\n\nVisio stencils are vector, they carry connection points, and they are the\nfastest thing in the box to measure. They are also drawn to be legible at\nrack-elevation size in someone's network diagram, and they are simplified in\nways that look complete. Get a product photograph or a vendor render and check\nthe stencil against it before you place anything.\n\nA stencil drops repeated features (one vent drawn of several), moves lamps to\nwhere they read well, and rounds the outline, and each omission shifts\nwhatever sat beside it. None of that is visible without the photograph: a model\nbuilt from a stencil alone renders plausibly and passes every gate.\n\nWhat a stencil is good for: marks it shares with the photograph (brand, model,\nhazard symbols) confirm its scale, and its connection points show whether\nadjacent cages abut, which is the difference between composing ganged cages\nand composing single cages that overlap. Use it as a second opinion and as the\nsource of connection points; never as the only thing you looked at.\n\nFind the datasheet dimensions first; they settle the scale of the stencil.\nCheck the axis labels rather than trusting them: a size row can be transposed,\nand the rack-unit height says which of the three numbers is the height.\n\n*Illustration.* The Smartoptics DCP-404 was first built from its stencil. It\ncame out with one vent feature of seven, a single status lamp far right where\nthe unit has two lower left, traffic lamps under the cages where the unit has\nthem beside the Tx/Rx captions, the port block 16 mm off because the stencil\ndropped the vent column that pushes it right, and a face height of 41 against a\nreal 44, so every y was six percent short. The stencil still agreed with the\nphotograph on the brand, model and hazard marks to a millimetre. The datasheet\nfor the same unit reads \"Size (WxDxH) 44 x 205 x 270mm\", which is transposed.\n\n### A figure's own aspect tells you whether to trust it\n\nBefore taking any fraction off a drawing, measure the drawing against something\nyou already know, usually the part's own outline against its contract size.\nThese three were measured, and each keeps its source:\n\n    Casa BDM      figure aspect 12.54   real 11.34      10% out\n    Casa PEM      isolated part drawings                10% out\n    Cisco SPA     plate against subslot band             4% out\n\nAt four percent you can take fractions along the good axis. At ten you cannot\ntake absolute scale at all, and you should say so rather than quietly using it.\n\nA round feature that reads two different sizes is measuring the drawing, not\nthe feature. A lamp 15 px across and 17 px down is not two candidate diameters;\nit is one drawing twelve percent out in aspect. Leave the diameter alone and say\nwhy. Take proportions on the axis you can anchor, and only that one: where a\ncontract holds a trusted height and no equally trusted width, fix the y, leave\nthe x, and say which is which.\n\n### Use every image you have, not the first one that answers\n\nGuide art is often a mock-up rather than a finished unit and shows placeholders\nwhere the real part has hardware. On one router the guide drew plain diamonds\nalong the rear where the real chassis has rivet heads, and two more where the\nreal device has a two-hole grounding plate under an earth symbol. Vendor stock\nrenders are a third source again and may show a different SKU: a stock rear\nshowed an AC supply where the unit in hand was DC.\n\nCheck the guide figure, the vendor's stock renders and the photographs of the\nreal device before drawing anything. Where they disagree, the real device wins,\nand say so in provenance. Where they differ because they are different\nvariants, model both, usually as skins of one shell. A photograph with a ruler\nin it is a measurement: two close-ups of that router had a tape measure lying\nbeside the part, which turned two estimated depths into measured ones.\n\n**Measure pitch from flat features, never from projecting ones.** In any image\nwith perspective, a feature that stands out of the face is seen at a different\nangle in each repeat, so its drawn width shrinks across the frame while a\nfeature painted flat on the same face does not. Five identical modules gave\nhandle widths of 10.4, 8.8, 6.6, 5.0 and 4.7 because the handles project 25 mm;\nthe flat badges beside them held constant width and gave a pitch of 52.49\nagainst 52.45 from a second image. The monotonic shrink is the tell: if a\nrepeated feature's measured width slides in one direction across the frame, you\nare measuring the projection. Switch to a badge, a legend, a lamp, a screw head,\nand corroborate in a second image.\n\n**Measure the repeating features twice, from two different images.** Edge\ndetection can take the internals of a feature for its outline (the bars of a\ngrille for the edge of the fan), and a row that is evenly spaced then measures\nuneven. A second image of the same face, such as the photograph of another\npower variant, shows the even layout at once. Check that every image you\nstaged for a face has been opened before you accept an odd spacing.\n\n**A figure in the right document can be a picture of the wrong product.** Where\na vendor ships near-twin models, its documents get illustrated with whichever\nartwork existed first. One guide's port figures, its datasheet's views and all\nthree product renders lettered the faceplate with the sibling's model number,\nwhile the dimensions, port table and LED table in the same guide were written\nfor the device on the cover. Read the model name printed in the artwork and\ncheck it against the document you found it in. When they disagree, the text is\nusually the device you want and the geometry may or may not be; say which parts\nyou took from which.\n\n**Implausibility is a failed check, not a finding.** If a measurement produces\na layout no real device has (staggered fans, an off-centre lone port, a slot\npitch that changes halfway) re-measure before you write the provenance\nsentence. An uneven fan row has survived every gate here because the provenance\nasserted it confidently. A confident sentence is what makes an error permanent.\n\n### Before you write \"no document states this\", run two searches\n\n\"Not in the document I looked in\" and \"not in anything I hold\" are different\nclaims, and the second is much stronger. Writing the second while having checked\nonly the first happened seven times in one vendor's set here, every one found\nlater by somebody searching differently, and every one had a well-written\nparagraph of provenance explaining a silence that was not there.\n\n- **Search every document for the field name, not the part number.** Searching\n  for a card by its part number finds release notes. Searching for `Power\n  consumption` finds the data sheet for that card, with the dimensions, depth\n  and weight a component had been carrying as \"not stated anywhere\". Do the\n  same for `Physical dimensions` and for any wattage figure; the answer is\n  usually in a document about a different part.\n- **Check whether an older revision carries a table the current one dropped.**\n  Vendors delete content between revisions. One line-card installation guide\n  replaced its entire per-part dimensions table with a sentence pointing at a\n  URL; the older revision of the same guide still has the table. And note how\n  that one defeats a search: the newer guide still has a section headed\n  \"Ethernet Line Card Physical Dimensions\". When a heading promises exactly\n  what you are looking for, read the section rather than trusting the heading.\n\nThen record which searches you ran, not just the conclusion. \"Table 35 has no\nrow for any 5th-generation card, and no data sheet carries one either\" is a\nstatement somebody can check and overturn. \"No document states this\" is not.\n\n### Before you write \"the artwork prints no X\", render it\n\nText extraction finding nothing and the drawing printing nothing are different\nclaims, and outlined glyphs make the first look exactly like the second. One\nmaster printed all twelve of its port numerals as outlined glyphs and the\nextractor returned none of them, so a first draft asserted the card numbered no\nports. Render the master and look at it before any claim about what a drawing\ndoes or does not carry. What the extractor missed is usually recoverable once\nyou know it is there: numerals as small dark boxes, indicators as triangles,\nlamps as stroked circles that appear in no filled-shape list.\n\nReference material stays in `working/`, which is gitignored. Transcribe facts;\nnever copy a datasheet, stencil, photograph or CAD file into the library.",
+   "tools": [
+    {
+     "name": "list_sources",
+     "description": "List the documents the person has given: the name of each, whether it is a PDF or an image, and how many pages it has.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+     }
+    },
+    {
+     "name": "read_page",
+     "description": "Read the text of one page of a document. Use it to find the dimensions, part numbers, power and airflow, and to find which page holds a figure.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "document",
+       "page"
+      ],
+      "properties": {
+       "document": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The document's name",
+        "as list_sources gives it.": null
+       },
+       "page": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "The page, counted from 1."
+       }
+      }
+     }
+    },
+    {
+     "name": "look_at_page",
+     "description": "Look at one page of a document, or at a region of it, as an image. The answer says how many figure pixels the image shows and at what reduction, so a point you pick on the image can be turned into figure pixels. Look at a small region to place a point exactly.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "document",
+       "page"
+      ],
+      "properties": {
+       "document": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The document's name",
+        "as list_sources gives it.": null
+       },
+       "page": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "The page, counted from 1."
+       },
+       "box": {
+        "type": "array",
+        "description": "The region to look at, [x0, y0, x1, y1] in figure pixels. Left out, the whole page."
+       }
+      }
+     }
+    },
+    {
+     "name": "set_device",
+     "description": "Name the device: who makes it, its model, and the folder it takes in the library. Say whether it is a fixed device or a modular chassis. The answer says when the library already holds it. Call it again to correct it.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "vendor",
+       "name",
+       "manufacturer",
+       "model",
+       "form",
+       "document",
+       "page"
+      ],
+      "properties": {
+       "vendor": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The vendor folder in the library: lower-case letters, digits and hyphens."
+       },
+       "name": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The device folder: the model in lower-case letters, digits and hyphens."
+       },
+       "manufacturer": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The manufacturer as the document prints it."
+       },
+       "model": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The model as the document prints it."
+       },
+       "profile": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The standards profile. Left out, it is `networking`."
+       },
+       "form": {
+        "type": "string",
+        "enum": [
+         "fixed",
+         "modular"
+        ],
+        "description": "`modular` for a chassis whose ports are on line cards or modules that slide in. Power supply and fan bays alone leave a device `fixed`."
+       },
+       "document": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The document the manufacturer and model were read from."
+       },
+       "page": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "The page they are on."
+       },
+       "where": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The table, row or figure on that page."
+       }
+      }
+     }
+    },
+    {
+     "name": "set_fact",
+     "description": "State one fact read from a document, with the document and the page it is on. Never state a figure you did not read: list it with set_gap. Call it again for the same fact to correct it.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "fact",
+       "value",
+       "document",
+       "page"
+      ],
+      "properties": {
+       "fact": {
+        "type": "string",
+        "enum": [
+         "part-numbers",
+         "width",
+         "height",
+         "depth",
+         "rack-units",
+         "weight",
+         "power",
+         "airflow"
+        ],
+        "description": "Which fact this is."
+       },
+       "value": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The fact as the document states it, with its unit."
+       },
+       "document": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The document it was read from."
+       },
+       "page": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "The page it is on."
+       },
+       "where": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The table, row or figure on that page."
+       }
+      }
+     }
+    },
+    {
+     "name": "set_gap",
+     "description": "List a fact no document states. A gap is shown to the person and is never filled with a guess.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "fact",
+       "note"
+      ],
+      "properties": {
+       "fact": {
+        "type": "string",
+        "enum": [
+         "part-numbers",
+         "width",
+         "height",
+         "depth",
+         "rack-units",
+         "weight",
+         "power",
+         "airflow"
+        ],
+        "description": "Which fact was not found."
+       },
+       "note": {
+        "type": "string",
+        "minLength": 1,
+        "description": "Where you looked, and why it is not there."
+       }
+      }
+     }
+    },
+    {
+     "name": "choose_figure",
+     "description": "Choose the figure that shows the front face, on one page of a document. It becomes the source underlay, and the underlay tools work on it from then on. Say `angled` for a figure or photograph seen from an angle: it is then used to count and order ports only. Choosing again starts the underlay again.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "document",
+       "page",
+       "view"
+      ],
+      "properties": {
+       "document": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The document the figure is in."
+       },
+       "page": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "The page it is on."
+       },
+       "figure": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The figure number or caption, where the page has several."
+       },
+       "view": {
+        "type": "string",
+        "enum": [
+         "face-on",
+         "angled"
+        ],
+        "description": "Whether the face is drawn straight on or seen from an angle."
+       }
+      }
+     }
+    },
+    {
+     "name": "no_figure",
+     "description": "Say that no document holds a figure of the front face. The work goes on, and the face is marked as not checked against a drawing.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "reason"
+      ],
+      "properties": {
+       "reason": {
+        "type": "string",
+        "minLength": 1,
+        "description": "What you looked through and found no figure in."
+       }
+      }
+     }
+    },
+    {
+     "name": "underlay_set_scale",
+     "description": "Fit the figure's scale on features of known size and prove it on one more known size that the fit did not use. Points are in figure pixels, x right and y down from the figure's top-left corner.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "fit",
+       "proof"
+      ],
+      "properties": {
+       "fit": {
+        "type": "array",
+        "description": "The fitted features, each {a: {x, y}, b: {x, y}, mm}: two points and the known size between them."
+       },
+       "proof": {
+        "type": "object",
+        "description": "One more feature, {a, b, mm}, with other end points than every fitted one."
+       }
+      }
+     }
+    },
+    {
+     "name": "underlay_measure",
+     "description": "Measure between two points of the figure, in millimetres. Positions and sizes come from this answer and never from an estimate off the picture.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "a",
+       "b"
+      ],
+      "properties": {
+       "a": {
+        "type": "object",
+        "description": "A point {x, y} in figure pixels."
+       },
+       "b": {
+        "type": "object",
+        "description": "A point {x, y} in figure pixels."
+       }
+      }
+     }
+    },
+    {
+     "name": "underlay_orthographic",
+     "description": "Check that the figure shows the face straight on. Give the outline of the panel as you see it in the figure and the face's stated width and height. A figure whose two axes disagree is marked for counting only.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "box",
+       "width",
+       "height"
+      ],
+      "properties": {
+       "box": {
+        "type": "array",
+        "description": "The panel outline in the figure, [x0, y0, x1, y1] in figure pixels."
+       },
+       "width": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "The face's stated width in mm."
+       },
+       "height": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "The face's stated height in mm."
+       }
+      }
+     }
+    },
+    {
+     "name": "underlay_set_origin",
+     "description": "Say which point of the figure is the face's top-left corner. The model is drawn from that corner.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "x",
+       "y"
+      ],
+      "properties": {
+       "x": {
+        "type": "number",
+        "description": "Figure pixels from the left."
+       },
+       "y": {
+        "type": "number",
+        "description": "Figure pixels from the top."
+       }
+      }
+     }
+    },
+    {
+     "name": "underlay_shift",
+     "description": "Move the figure under the model by millimetres, right and down.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+       "dx": {
+        "type": "number",
+        "description": "Millimetres to the right. A negative number moves it left."
+       },
+       "dy": {
+        "type": "number",
+        "description": "Millimetres down. A negative number moves it up."
+       }
+      }
+     }
+    },
+    {
+     "name": "underlay_rescale",
+     "description": "Draw the figure larger or smaller by a factor. The proof is run again and its answer comes back.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "factor"
+      ],
+      "properties": {
+       "factor": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "1.02 draws the figure 2% larger."
+       },
+       "about": {
+        "type": "object",
+        "description": "The model point {x, y} in mm that stays still. Left out, the face corner."
+       }
+      }
+     }
+    },
+    {
+     "name": "underlay_status",
+     "description": "How far the figure can be trusted: its scale, its proof, the orthographic verdict, whether it may be measured and where it lies.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+     }
+    }
+   ],
+   "checks": [
+    {
+     "id": "facts-stated",
+     "says": "Each fact is stated with its document and page, or is listed as a gap.",
+     "facts": [
+      "part-numbers",
+      "width",
+      "height",
+      "depth",
+      "rack-units",
+      "power",
+      "airflow"
+     ]
+    },
+    {
+     "id": "new-fixed-device",
+     "says": "The device is named, the library does not hold it already, and it is not a modular chassis.",
+     "device": [
+      "new",
+      "fixed"
+     ]
+    },
+    {
+     "id": "figure-settled",
+     "says": "The face-on figure is aligned to millimetres, or marked for counting only, or there is none.",
+     "figure": [
+      "aligned",
+      "counted",
+      "none"
+     ]
+    }
+   ],
+   "review": {
+    "shows": [
+     {
+      "id": "facts-table",
+      "says": "The device and each fact with its document and page, and the gaps."
+     },
+     {
+      "id": "figure-alignment",
+      "says": "The figure chosen for the front face, with its scale in millimetres and what it may be used for."
+     }
+    ]
+   }
+  },
+  {
    "id": "panel",
    "title": "The panel",
    "produces": "The chassis width, height and depth in millimetres, the rack units, how the device mounts, and the size of the front face.",
+   "output": [
+    "chassis.width",
+    "chassis.height",
+    "chassis.depth",
+    "chassis.ru",
+    "chassis.mount",
+    "views.front.size"
+   ],
    "guide": "Stage 1: the panel",
    "instructions": "Establish `chassis.width/height/depth` and each view's `size`.\n\n- **The rack face is not the chassis.** The modelled body is the metal between\n  the ear fold lines, and ears are never drawn on the face, neither bolt-on\n  ones nor integral flanges. A viewer that wants ears asks for a generic pair,\n  which is sized from `chassis.ears` (see the step after this stage). A\n  19-inch / 482 mm figure includes them; so does a spec table\n  that calls the chassis 19 inches, and a body modelled wearing its flanges\n  passes every other gate. Measure between the folds, record\n  the ear extent in provenance, and subtract it before laying anything out.\n  Lint L43 warns when a front or rear face lands between 480 and 487 mm.\n  A `mount: rack-face` part is the exception: it is a pair of ears and what\n  hangs off them, so its ears are drawn and its face is the full 483.\n- **How it mounts is `chassis.mount`:** `rack` (the default), `rack-face` (on\n  the rail face at a rack unit, projecting outward: a lacer panel, a 5U finger\n  bracket), `rack-side` (on the side of an upright, beside the rack, outside\n  the rails: a full-height vertical cable manager), `din-rail`, `wall`,\n  `ceiling` (fixes to a ceiling or hangs below it, its front facing down),\n  `strand` (clamps to the support strand or cable of an aerial plant),\n  `pedestal` (mounts on a pedestal or rod) or `desktop`. The first three\n  state `ru`; the others do not (L125). A\n  `rack-side` part is drawn as it stands, its front `w` across the rack's face\n  direction and `h` the height it runs, so its front is portrait (L152).\n  Which side of the rack it stands on is the lab placement's to say\n  (docs/vertical-cable-managers-design.md).\n- **Ears that carry parts are drawn.** When a flange holds a connector, a\n  button or a lamp, the front is the 482.6 rack face and the flanges are part\n  of it (#865). Check: a part is seated in the outer 25 mm of that face, which\n  is what stands L43 down, and no generic ear is drawn for a front 480 mm wide\n  or more.\n  *Illustration.* The front of the Dell R740xd is the rack face, because its\n  flanges hold a VGA connector and the power button.\n- **A part that reaches beyond the rack face is a placement, and the reach is\n  stated.** Place it at negative x, or past the width of the view, on a\n  rack-face front, and state the reach as `chassis.overhang: {left, right}`\n  (#865). Check: L150 refuses a part outside its face that the figure does not\n  cover, and L151 warns when no part reaches it. Optional placements are not\n  checked, and decor never is, since the renderer clips it to the face.\n  *Illustration.* The end rings of the FS CMH-6DR1U cable manager reach 43 mm\n  past each ear.\n- **A body as wide as the rack, with its flanges folded back behind it, says\n  `chassis.ears: behind`** (or `ears: {behind: true}`). Its 482.6 is the part,\n  and `chassis.width` says so (#865). Check: L43 stands down, and the device\n  gets no generic ear.\n  *Illustration.* The FS USCMH-SFDABSB2U is a duct as wide as the rack, standing\n  in front of the rails on flanges folded back behind it.\n- **A plate whose ears are built into its face is drawn whole.** When the\n  body itself is as wide as the rack (`chassis.width` of 480 mm or more), there\n  is no narrower body to draw, so the front is the full plate with its rail\n  holes. Check: L43 stands down only when `chassis.width` is that wide; a\n  narrow body under a 482.6 front still warns.\n  *Illustration.* A 1U blanking panel is one sheet, 482.6 mm wide, and its\n  ears are the ends of that sheet.\n- Take proportions from a figure only as fractions of a dimension you know from\n  the datasheet. Two figures in one guide can disagree by twelve percent on\n  absolute scale.\n- Panel decor (vents, grooves, bezels) goes in `panel.decor`. It is what the\n  metal *is*, never what is *installed on* it. If a rectangle has an identity a\n  person could put a part number to (a cover, a door, a filler, a blank), it is\n  a component in a bay, not paint. A rear cover drawn as a bare white decor\n  rectangle is a box nobody can identify, because it appears in no component\n  list.\n- A cover says what it hides. A cover is a removable part that hides others (a\n  bezel over drives, a filter cover over PSUs); its placement lists them in\n  `hides: [...]`, beside any `for:`, and the compiler writes\n  `data-hides=\"<id> <id> ...\"` on its group. That attribute is how a consumer\n  tells a cover from a screw or a ground stud, which carry `data-for` too. Name\n  the placements and bays on the same face that the cover lies over, by id.\n  Check: L196 refuses an id that names nothing on the face, one on another face,\n  and one the cover does not overlap.\n- A vent says it is one: `pattern: vent`, or `vent: <mm>` on a plain rect\n  (the sheet's thickness, 1 if nothing states it). A dark rectangle with\n  neither is a plate, whatever its colour. The declaration is what the lint\n  rules about parts and legends sitting on air read (L44, L64), and it is\n  what puts the opening on the INSIDE of the chassis in 3D: where an interior\n  well (`relief: {walls: inside}`) has a side within 3 mm of a face, that side\n  shows the face's declared vents, so with the cover off you can see where the\n  air leaves. Undeclared, the wall is blank from inside.\n- A vent whose openings no fixed tile draws (slanted slots, alternating\n  chevrons) is `pattern: motif`. The face states the tile: `pattern-pitch` is\n  its size in mm, and `pattern-cells` are the dark cells in it, each a closed\n  polygon of points measured from the tile's top-left corner. Read one period\n  of the vent off a straight-on source, not a guess at a lattice; `vent:`\n  still makes it an air aperture, and the renderer refuses a point outside the\n  tile.\n\n**Gate 1: prove a figure can be measured before you measure it.** Render the\nguide page at 400 to 600 dpi (`pdftocairo -png -r 600`), find the panel in it,\nand compare its pixel aspect with the datasheet's width and height. If they\nagree to about a percent the figure is orthographic and carries geometry, and\nyou can work off it at a known px/mm. If they do not, the figure is schematic\nand you may take only fractions from it.\n\nPhotographs almost never pass this gate. A camera slightly above or to one side\nforeshortens the face; a near-straight-on shot of a 2RU router measured 5.43 to\n5.77 against a true 5.06 depending on where the edge was placed. Derive px/mm\non a photo twice, once across from the known width and once down from the known\nheight: if they agree the face is near-orthographic and you can measure it; if\nthey diverge you are looking at perspective.\n\nWhen two drawings disagree, measure both against something that repeats. A\nhand-built drawing and a vendor figure of the same chassis gave aspects of\n0.694 and 0.758; counting slot pitch across each settled it in one step, because\nthe widths agreed to one percent and the heights differed by eight. A repeated\nfeature of known pitch is a ruler already in the picture.\n\nThen render your own panel (`render.py --without silkscreen`) and overlay it. If\nthe aspect is wrong, stop; nothing downstream survives a wrong panel.",
    "tools": [
@@ -74,6 +554,37 @@
         "description": "Where the figures come from: the document, the page and the row or figure, and the ear extent you subtracted if the source gave the rack face."
        }
       }
+     }
+    },
+    {
+     "name": "underlay_measure",
+     "description": "Measure between two points of the figure, in millimetres. Positions and sizes come from this answer and never from an estimate off the picture.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "a",
+       "b"
+      ],
+      "properties": {
+       "a": {
+        "type": "object",
+        "description": "A point {x, y} in figure pixels."
+       },
+       "b": {
+        "type": "object",
+        "description": "A point {x, y} in figure pixels."
+       }
+      }
+     }
+    },
+    {
+     "name": "underlay_status",
+     "description": "How far the figure can be trusted: its scale, its proof, the orthographic verdict, whether it may be measured and where it lies.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
      }
     }
    ],
