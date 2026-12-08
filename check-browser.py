@@ -61,7 +61,7 @@ PAGES = ["index.html", "explorer.html", "annotate.html", "components.html",
          "compare.html", "drawings.html", "drawio.html", "exporter.html",
          "schema.html", "lint.html", "entities.html", "kit.html", "schematic.html", "marks-harness.html",
          "viewer3d-harness.html", "rack.html", "contribute.html",
-         "components/catalog.html", "facts.html", "add.html"]
+         "components/catalog.html", "facts.html", "add.html", "underlay-harness.html"]
 
 # REQUESTS THAT ARE MEANT TO MISS. compare.html overlays a photograph on a
 # drawing and asks for one per view; this repository has never shipped any, and
@@ -4271,6 +4271,191 @@ def check_add_svg_safety(page, base):
     shown = page.evaluate("getComputedStyle(document.body).display")
     if shown != "block":
         bad.append(f"svg: the pasted skin's <style> restyled the page: body display is {shown!r}")
+    return bad
+
+
+# THE SOURCE UNDERLAY (Portrayal #1987): a visitor's PDF or image, opened in
+# the browser, scaled to millimetres and drawn with a grid. underlay-harness.html
+# is the bare page for it; the calls an agent will make are made here by
+# page.evaluate, and nothing is dragged.
+#
+# THE FIXTURES ARE MADE HERE, not tracked, and their geometry is the oracle: a
+# 438.4 x 43.1 mm panel drawn at half size on a landscape Letter page, dark, with
+# a white 100 x 20 mm window 50 mm in and 10 mm down. At 600 dpi a point is
+# 600/72 px, so where every edge must land is arithmetic on the PDF's own
+# numbers, and the check reads the rendered pixels there before it trusts a
+# scale fitted on them. The image is a face 440 x 87 mm photographed 8% short.
+_UL_K = 72 / 25.4 * 0.5          # points per millimetre of the device, at half size
+_UL_X, _UL_TOP = 60.0, 200.0     # the panel's top-left on the page, in points from the page's top-left
+
+
+def underlay_pdf():
+    def rect(x_mm, y_mm, w_mm, h_mm):       # PDF y runs up from the bottom of a 612 pt page
+        x, top, w, h = _UL_X + x_mm * _UL_K, _UL_TOP + y_mm * _UL_K, w_mm * _UL_K, h_mm * _UL_K
+        return f"{x:.3f} {612 - top - h:.3f} {w:.3f} {h:.3f} re f"
+    stream = f"0.2 g {rect(0, 0, 438.4, 43.1)} 1 g {rect(50, 10, 100, 20)}".encode()
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 792 612] /Contents 4 0 R >>",
+            b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 792 612] >>"]
+    out, at = b"%PDF-1.4\n", []
+    for n, body in enumerate(objs, 1):
+        at.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (n, body)
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    out += b"".join(b"%010d 00000 n \n" % a for a in at)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+    return out
+
+
+def underlay_png():
+    import struct
+    import zlib
+    w, h = 1000, 300                          # the face is the dark box from (60, 70) to (940, 230)
+    row = lambda y: b"\x00" + bytes(40 if 60 <= x < 940 and 70 <= y < 230 else 255 for x in range(w))
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"".join(row(y) for y in range(h)))) + chunk(b"IEND", b""))
+
+
+@extra("underlay-harness.html opens a PDF page and an image in the browser, scales the figure to millimetres by calls, proves the scale, and sends the file nowhere")
+def check_add_underlay(page, base):
+    bad = []
+    page.on("pageerror", lambda e: bad.append(f"underlay: uncaught {e}"))
+    asked = []
+    page.on("request", lambda r: asked.append((r.method, r.url, r.post_data)))
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.goto(f"{base}/underlay-harness.html", wait_until="load")
+    page.wait_for_selector("body[data-underlay-ready]", timeout=READY_MS)
+    call = lambda name, args=None: page.evaluate("([n, a]) => window.sourceUnderlay.call(n, a)", [name, args])
+    pixel = lambda x, y: page.evaluate("([x, y]) => window.sourceUnderlay.pixel(x, y)", [x, y])
+    status = lambda: page.get_attribute("#underlayStatus", "data-proof")
+    image = lambda: page.evaluate("""() => { const i = document.querySelector('#underlayStage image');
+        return i && Object.fromEntries(['x', 'y', 'width', 'height'].map(k => [k, +i.getAttribute(k)])); }""")
+    near = lambda got, want, tol: isinstance(got, (int, float)) and abs(got - want) <= tol
+
+    def load(name, mime, data, n):
+        page.set_input_files("#sourceFile", {"name": name, "mimeType": mime, "buffer": data})
+        try:
+            page.wait_for_selector(f"body[data-underlay-loaded='{n}']", timeout=READY_MS)
+        except Exception:
+            bad.append(f"underlay: {name} did not load: {page.text_content('#underlayStatus')!r}")
+            return None
+        return page.evaluate("() => window.sourceUnderlay.source()")
+
+    # 1. A PDF PAGE, at 600 dpi: 792 x 612 pt is 6600 x 5100 px.
+    sent_from = len(asked)
+    src = load("panel.pdf", "application/pdf", underlay_pdf(), 1)
+    if not src:
+        return bad
+    if (src.get("kind"), src.get("pages"), src.get("page"), src.get("dpi"), src.get("width"), src.get("height")) != \
+            ("pdf", 2, 1, 600, 6600, 5100):
+        bad.append(f"underlay: the PDF page is not 6600 x 5100 px at 600 dpi, page 1 of 2: {src}")
+    px = lambda x_mm, y_mm: (round((_UL_X + x_mm * _UL_K) * 600 / 72), round((_UL_TOP + y_mm * _UL_K) * 600 / 72))
+    (x0, y0), (x1, y1) = px(0, 0), px(438.4, 43.1)
+    (wx0, wy0), (wx1, wy1) = px(50, 10), px(150, 30)
+    dark = lambda rgb: bool(rgb) and max(rgb[:3]) < 110
+    light = lambda rgb: bool(rgb) and min(rgb[:3]) > 200
+    for what, (x, y), want in (("inside the panel's top-left corner", (x0 + 4, y0 + 4), dark),
+                               ("outside the panel's top-left corner", (x0 - 4, y0 - 4), light),
+                               ("inside the panel's bottom-right corner", (x1 - 4, y1 - 4), dark),
+                               ("outside the panel's bottom-right corner", (x1 + 4, y1 + 4), light),
+                               ("inside the window's top-left corner", (wx0 + 4, wy0 + 4), light),
+                               ("left of the window", (wx0 - 4, wy0 + 4), dark),
+                               ("inside the window's bottom-right corner", (wx1 - 4, wy1 - 4), light)):
+        if not want(pixel(x, y)):
+            bad.append(f"underlay: the rendered page is {pixel(x, y)} at ({x}, {y}), {what}")
+    if page.locator("#underlayStage image").count() != 1:
+        bad.append("underlay: the figure is not shown after loading")
+    if call("measure", {"a": {"x": x0, "y": y0}, "b": {"x": x1, "y": y0}}).get("ok") is not False:
+        bad.append("underlay: a figure with no scale was measured")
+
+    # 2. THE SCALE: fitted on the panel's width, proved on the window's width.
+    fit = {"a": {"x": x0, "y": y0}, "b": {"x": x1, "y": y0}, "mm": 438.4}
+    got = call("setScale", {"fit": [fit], "proof": {"a": {"x": wx0, "y": wy0}, "b": {"x": wx0, "y": wy1}, "mm": 25}})
+    if got.get("ok") is not False or not near(got.get("proof", {}).get("measured"), 20, 0.1):
+        bad.append(f"underlay: a 20 mm feature claimed as 25 mm did not fail the proof at 20 mm: {got}")
+    words = page.text_content("#underlayStatus") or ""
+    if status() != "failed" or "proof failed" not in words.lower():
+        bad.append(f"underlay: a failed proof is not shown on the page: data-proof={status()!r}, {words!r}")
+    if call("measure", {"a": {"x": x0, "y": y0}, "b": {"x": x1, "y": y0}}).get("ok") is not False:
+        bad.append("underlay: a figure whose proof failed was measured")
+    got = call("setScale", {"fit": [fit], "proof": {"a": {"x": wx0, "y": wy0}, "b": {"x": wx1, "y": wy0}, "mm": 100}})
+    want_scale = _UL_K * 600 / 72
+    if got.get("ok") is not True or not near(got.get("pxPerMm"), want_scale, 0.01):
+        bad.append(f"underlay: the scale is not {want_scale:.3f} px/mm, proved: {got}")
+    if status() != "ok":
+        bad.append(f"underlay: a proved scale shows data-proof={status()!r}")
+
+    # 3. MEASURING: the panel's height, which neither the fit nor the proof used.
+    got = call("measure", {"a": {"x": x0, "y": y0}, "b": {"x": x0, "y": y1}})
+    if got.get("ok") is not True or not near(got.get("mm"), 43.1, 0.1):
+        bad.append(f"underlay: the panel's height does not measure 43.1 mm: {got}")
+
+    # 4. THE ORTHOGRAPHIC CHECK, on a drawn elevation.
+    got = call("orthographic", {"box": [x0, y0, x1, y1], "width": 438.4, "height": 43.1})
+    if got.get("verdict") != "measure" or page.get_attribute("#underlayStatus", "data-verdict") != "measure":
+        bad.append(f"underlay: a true elevation is not 'measure': {got}")
+
+    # 5. THE GRID AND THE PLACEMENT, by calls: the panel's corner is the origin.
+    call("setOrigin", {"x": x0, "y": y0})
+    at = image()
+    if not (at and near(at["x"], -x0 / want_scale, 0.05) and near(at["y"], -y0 / want_scale, 0.05)
+            and near(at["width"], 6600 / want_scale, 0.1) and near(at["height"], 5100 / want_scale, 0.1)):
+        bad.append(f"underlay: the figure is not drawn in millimetres from the origin pixel: {at}")
+    lines = page.evaluate("""() => [...document.querySelectorAll('#underlayStage .underlay-grid line[data-mm-x]')]
+        .map(l => +l.dataset.mmX)""")
+    if not ({0, 10, 430, -40} <= set(lines)) or 5 in lines:
+        bad.append(f"underlay: the grid is not a line every 10 mm from the origin: {sorted(lines)[:12]}")
+    call("shift", {"dx": 2, "dy": -1})
+    moved = image()
+    if not (at and moved and near(moved["x"] - at["x"], 2, 0.01) and near(moved["y"] - at["y"], -1, 0.01)):
+        bad.append(f"underlay: shift 2 mm right and 1 mm up moved the figure from {at} to {moved}")
+    got = call("rescale", {"factor": 1.004})
+    grown = image()
+    if got.get("ok") is not True or not (moved and grown and near(grown["width"] / moved["width"], 1.004, 0.0002)):
+        bad.append(f"underlay: rescale 1.004 did not grow the figure by that, proof still passing: {got}, {grown}")
+    got = call("rescale", {"factor": 1.1})
+    if got.get("ok") is not False or status() != "failed":
+        bad.append(f"underlay: a rescale that breaks the proof is not reported: {got}, data-proof={status()!r}")
+
+    # 6. A SECOND PAGE, by a call, starts again unscaled.
+    page.evaluate("() => window.sourceUnderlay.showPage(2)")
+    page.wait_for_selector("body[data-underlay-loaded='2']", timeout=READY_MS)
+    if page.evaluate("() => window.sourceUnderlay.source().page") != 2 or status() != "none":
+        bad.append(f"underlay: page 2 is not shown unscaled: data-proof={status()!r}")
+
+    # 7. AN IMAGE, at its own pixels: a face that reads 880 x 160 px for 440 x 87 mm.
+    src = load("face.png", "image/png", underlay_png(), 3)
+    if not src:
+        return bad
+    if (src.get("kind"), src.get("width"), src.get("height"), src.get("dpi")) != ("image", 1000, 300, None):
+        bad.append(f"underlay: the image is not shown at its own 1000 x 300 px: {src}")
+    if not (dark(pixel(62, 72)) and light(pixel(57, 67)) and dark(pixel(937, 227)) and light(pixel(942, 232))):
+        bad.append("underlay: the image's pixels are not the file's")
+    call("setScale", {"fit": [{"a": {"x": 60, "y": 70}, "b": {"x": 940, "y": 70}, "mm": 440}],
+                      "proof": {"a": {"x": 60, "y": 230}, "b": {"x": 940, "y": 230}, "mm": 440}})
+    got = call("orthographic", {"box": [60, 70, 940, 230], "width": 440, "height": 87})
+    if got.get("verdict") != "count" or page.get_attribute("#underlayStatus", "data-verdict") != "count":
+        bad.append(f"underlay: a foreshortened face is not 'count': {got}")
+    if "count" not in (page.text_content("#underlayStatus") or ""):
+        bad.append("underlay: the page does not say the figure may only be counted on")
+    got = call("measure", {"a": {"x": 60, "y": 70}, "b": {"x": 60, "y": 230}})
+    if got.get("ok") is not False:
+        bad.append(f"underlay: a count-only figure was measured: {got}")
+
+    # 8. NO FILE LEFT THE BROWSER: after the first file was chosen, the page
+    # asked only for its own static files, by GET, with no body.
+    sent = asked[sent_from:]
+    if not any("/vendor/pdfjs/" in u for _, u, _ in sent):
+        bad.append("underlay: the vendored PDF.js was not what read the PDF")
+    for method, url, body in sent:
+        if url.startswith(("blob:", "data:")):
+            continue
+        if method != "GET" or body or not url.startswith(base + "/"):
+            bad.append(f"underlay: after a file was chosen the page made a request that could carry it: {method} {url[:120]}")
     return bad
 
 
