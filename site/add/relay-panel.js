@@ -70,7 +70,9 @@ const panel = el('section', {class: 'show staged-relay', id: 'stagedRelay', 'dat
 // ONE AI AT A TIME. The API key connection (staged-api-panel.js, #1990) reads
 // the same chat, so two connections at once would each take half of what the
 // person types. Its panel shows its state as #stagedApi[data-connected]: while
-// that is true this switch stays off and says why.
+// that is true this switch stays off and says why. That panel does the same in
+// the other direction, from this one's data-state: while this switch is on it
+// takes no key. Its status line, above the chat, speaks for this connection too.
 const API_ON = '#stagedApi[data-connected="true"]';
 const TAKEN = 'This page is connected with an API key. Forget the key there to use your subscription instead.';
 const taken = () => !!document.querySelector(API_ON);

@@ -7,20 +7,18 @@
 // so a silence of minutes costs nothing.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {createSession, WAIT_MS} from '../../site/add/staged-session.js';
 import {createRelayLink, claudeCommand, QUIET_MS} from '../../site/add/relay-link.js';
 import {relayConfig} from '../../site/agent/relay.js';
+import {STAGES, SHEET, DEVICE, LOOK, host, sourced} from './staged-work.mjs';
 
-const STAGES = JSON.parse(readFileSync(new URL('../../assets/dist/proposal/stages.json', import.meta.url), 'utf8'));
-const DEVICE = {vendor: 'acme', name: 'sw-48', manufacturer: 'Acme', model: 'SW-48'};
 const PANEL = {width: 440, height: 43.6, depth: 300, ru: 1, source: 'Datasheet p. 2, table 1'};
 
 function memory() {
   let doc = null;
   return {load: async () => doc, save: async d => { doc = structuredClone(d); }};
 }
-const session = (over = {}) => createSession({stages: STAGES, lint: async () => ({problems: []}), store: memory(), ...over});
+const session = (over = {}) => createSession({stages: STAGES, lint: async () => ({problems: []}), store: memory(), host: host(), ...over});
 
 // A clock the test moves.
 function clock() {
@@ -97,7 +95,7 @@ function standIn(time) {
       assert.ok(r.held?.some(t => t.name === toolName) || toolName === 'add_cutout', `the relay holds no tool named ${toolName}`);
       return new Promise(done => {
         const callId = `c${++ids}`;
-        calls.set(callId, result => done({isError: result.isError, answer: JSON.parse(result.content[0].text)}));
+        calls.set(callId, result => done({isError: result.isError, answer: JSON.parse(result.content[0].text), content: result.content}));
         r.say({type: 'invoke', callId, toolName, args});
       });
     },
@@ -121,11 +119,13 @@ async function connected(over = {}) {
 
 test('a relay that is listening is given the chat tools and the open stage\'s, and a call reaches the session', async () => {
   const {s, relay, up} = await connected();
-  await s.start(DEVICE);
+  await sourced(s);
   up();
   assert.deepEqual(relay.dials, [['ws://127.0.0.1:9333', ['webmcp.v1']]]);
   assert.deepEqual(relay.hello, {type: 'hello', ...PAGE});
-  assert.deepEqual(relay.names().slice(0, 5), ['wait_for_person', 'say', 'read_stage', 'set_panel', 'submit_stage_for_review']);
+  assert.deepEqual(relay.names().slice(0, 4), ['wait_for_person', 'say', 'read_stage', 'list_sources']);
+  assert.deepEqual(relay.names().slice(-2), ['set_panel', 'submit_stage_for_review']);
+  assert.equal(new Set(relay.names()).size, relay.names().length, 'a tool two stages offer is given once');
   assert.ok(relay.names().includes('underlay_measure'));
   assert.ok(relay.held.every(t => t.description && t.inputSchema?.type === 'object'));
   const set = await relay.invoke('set_panel', PANEL);
@@ -136,7 +136,7 @@ test('a relay that is listening is given the chat tools and the open stage\'s, a
 
 test('the person types on the page and reads the answer there, and a refusal comes back as an error the agent can read', async () => {
   const {s, relay, up} = await connected();
-  await s.start(DEVICE);
+  await sourced(s);
   up();
   s.person('Set the panel to 440 by 43.6 mm.');
   assert.deepEqual((await relay.invoke('wait_for_person')).answer, {type: 'message', text: 'Set the panel to 440 by 43.6 mm.'});
@@ -147,16 +147,47 @@ test('the person types on the page and reads the answer there, and a refusal com
   assert.match(refused.answer.refused, /panel/, 'the refusal names the open stage');
 });
 
-test('read_stage gives the open stage\'s instructions from the stage definitions, and says when its review is waiting', async () => {
+test('the work opens on the sources stage with no device: read_stage gives that stage, and the AI names the device by a tool', async () => {
   const {s, relay, up} = await connected();
   up();
-  assert.match((await relay.invoke('read_stage')).answer.say, /no device is started/i);
-  await s.start(DEVICE);
+  const sources = STAGES.stages.find(st => st.id === 'sources');
+  const got = (await relay.invoke('read_stage')).answer;
+  assert.equal(got.stage.id, 'sources');
+  assert.equal(got.stage.instructions, sources.instructions);
+  assert.deepEqual(got.tools.slice(0, 4), ['list_sources', 'read_page', 'look_at_page', 'set_device']);
+  assert.match(got.say, /Build this stage with its tools/);
+  const named = await relay.invoke('set_device', {...DEVICE, form: 'fixed', document: SHEET, page: 1});
+  assert.equal(named.isError, false);
+  assert.deepEqual(s.view().device, {...DEVICE, profile: 'networking'});
+});
+
+test('a look at a page reaches the AI as a picture, with the numbers that go with it as text', async () => {
+  const {s, relay, up} = await connected();
+  up();
+  const early = await relay.invoke('look_at_page', {document: SHEET, page: 2});
+  assert.equal(early.isError, true);
+  assert.match(early.answer.refused, /has not been told yet/);
+  assert.deepEqual(early.content.map(c => c.type), ['text']);
+  s.tell('provider');
+  const looked = await relay.invoke('look_at_page', {document: SHEET, page: 2});
+  assert.equal(looked.isError, false);
+  const {image, ...numbers} = LOOK;
+  assert.deepEqual(looked.answer, {document: SHEET, page: 2, ...numbers}, 'the text holds no base64');
+  assert.deepEqual(looked.content[1], {type: 'image', data: image.data, mimeType: 'image/png'});
+  assert.equal(looked.content.length, 2);
+  // an answer with no picture is one text item, as before
+  assert.deepEqual((await relay.invoke('read_page', {document: SHEET, page: 2})).content.map(c => c.type), ['text']);
+});
+
+test('read_stage gives the open stage\'s instructions from the stage definitions, and says when its review is waiting', async () => {
+  const {s, relay, up} = await connected();
+  await sourced(s);
+  up();
   const panel = STAGES.stages.find(st => st.id === 'panel');
   let got = (await relay.invoke('read_stage')).answer;
   assert.deepEqual(got.stage, {id: 'panel', title: panel.title, produces: panel.produces, instructions: panel.instructions,
                                checks: panel.checks.map(c => c.says)});
-  assert.deepEqual(got.tools, ['set_panel', 'submit_stage_for_review']);
+  assert.deepEqual(got.tools, ['set_panel', 'underlay_measure', 'underlay_status', 'submit_stage_for_review']);
   assert.equal(got.review, 'not open');
   await relay.invoke('set_panel', PANEL);
   await relay.invoke('submit_stage_for_review');
@@ -189,7 +220,6 @@ test('the page waits for the AI and finds a relay that starts after it, with not
 test('a silence does not end the session: the wait answers nothing-yet inside the relay\'s minute and the next call is heard', async () => {
   assert.ok(WAIT_MS <= 50000, 'the relay drops a call at about 60 seconds, so the wait must answer well before');
   const {s, relay, time, link, up} = await connected({session: {waitMs: 5}});
-  await s.start(DEVICE);
   up();
   for (let i = 0; i < 12; i++) {          // ten minutes of nobody typing
     const got = await relay.invoke('wait_for_person');
@@ -239,7 +269,6 @@ test('an AI that stops calling while its relay stays up is shown as quiet, not a
 
 test('what the person types as the relay drops is not lost with the wait that took it', async () => {
   const {s, relay, time, up} = await connected();
-  await s.start(DEVICE);
   up();
   const waiting = relay.invoke('wait_for_person');   // the AI is waiting when its relay goes
   relay.stop();
@@ -255,11 +284,11 @@ test('the relay holds every tool from the start, and the page refuses in words w
   const {s, relay, up} = await connected();
   up();
   const all = relay.names();
-  assert.ok(all.includes('set_panel') && all.includes('submit_stage_for_review'), 'the stage tools are there before a device is started');
+  assert.ok(all.includes('set_panel') && all.includes('submit_stage_for_review'), 'a later stage\'s tools are there before its stage opens');
   let got = await relay.invoke('set_panel', PANEL);
   assert.equal(got.isError, true);
-  assert.match(got.answer.refused, /no device is started/i);
-  await s.start(DEVICE);
+  assert.match(got.answer.refused, /belongs to the panel stage, which is not open yet/);
+  await sourced(s);
   assert.equal((await relay.invoke('set_panel', PANEL)).isError, false);
   await relay.invoke('submit_stage_for_review');
   got = await relay.invoke('set_panel', {...PANEL, width: 400});
@@ -317,7 +346,8 @@ test('switched off, the socket is closed, nothing more is tried and nothing more
 test('after a reload the relay is given the same tools and the AI picks up where the page was', async () => {
   const store = memory();
   const before = await connected({session: {store}});
-  await before.s.start(DEVICE);
+  await sourced(before.s);
+  const from = before.s.view().chat.length;
   before.up();
   await before.relay.invoke('set_panel', PANEL);
   await before.relay.invoke('say', {text: 'The panel is 440 by 43.6 mm.'});
@@ -330,7 +360,7 @@ test('after a reload the relay is given the same tools and the AI picks up where
   assert.equal(after.relay.hello.tabId, before.relay.hello.tabId, 'and tells it this is the same tab');
   assert.deepEqual(after.relay.names(), before.relay.names());
   assert.equal((await after.relay.invoke('read_stage')).answer.stage.id, 'panel');
-  assert.deepEqual(after.s.view().chat.map(c => c.text), ['The panel is 440 by 43.6 mm.', 'Make it 2 mm wider.']);
+  assert.deepEqual(after.s.view().chat.slice(from).map(c => c.text), ['The panel is 440 by 43.6 mm.', 'Make it 2 mm wider.']);
   assert.deepEqual((await after.relay.invoke('wait_for_person')).answer, {type: 'message', text: 'Make it 2 mm wider.'});
 });
 
