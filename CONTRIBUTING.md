@@ -47,7 +47,7 @@ export PORTRAYAL_UPSTREAM="$PWD/../portrayal-upstream"
 `refresh-assets.sh` replaces `vendor/`'s Portrayal modules, `assets/dist/`,
 `assets/exports/` and the schemas, then runs `check-contract.py`. Do not edit
 those copies by hand: the next refresh overwrites them, and the change belongs
-upstream. `vendor/three/` and `vendor/mcp-b/` are third-party and pinned; see
+upstream. `vendor/three/`, `vendor/mcp-b/` and `vendor/pdfjs/` are third-party and pinned; see
 `NOTICE`.
 
 ## The checks
