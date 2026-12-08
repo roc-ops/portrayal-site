@@ -15,18 +15,26 @@
 //           drawing, or the table could not be made
 //   drawn   true when the kit drew a picture for it
 //
-// THE PICTURE IS NOT PASSED ON. The kit's picture holds the proposal's own
-// SVG, a stranger's markup. The page shows the face in its own drawing, as an
-// image (staged-drawing.js), so a review's picture is said to be on the
-// drawing and never put in the page.
+//   image   for a part built in a side run (Portrayal #1997): the part's
+//           picture as SVG text, for the page to show AS AN IMAGE
+//
+// THE PICTURE IS NOT PASSED ON AS MARKUP. The kit's picture holds the
+// proposal's own SVG, a stranger's markup. The page shows the face in its own
+// drawing, as an image (staged-drawing.js), so a review's picture of the face
+// is said to be on the drawing and never put in the page. A part being built
+// in a side run is not on that drawing until it is placed, so its picture is
+// handed on as text under `image`, and the page makes an image of it.
 import {reviewContent} from './kit.js';
+
+// the pictures that are of a part alone, not of the face
+const PART_PICTURES = new Set(['part-outline', 'part-drawing']);
 
 export async function reviewShown({view, render}) {
   const review = view.review;
   if (!review) return [];
   let content;
   try {
-    content = await reviewContent({review, files: view.files, render, sources: view.sources});
+    content = await reviewContent({review, files: view.files, render, sources: view.sources, part: view.part});
   } catch (e) {
     // the review is still the person's to answer: say what could not be shown
     return review.shows.map(s => ({id: s.id, says: s.says, rows: [], note: `This could not be drawn for the review: ${e.message}`}));
@@ -38,5 +46,6 @@ export async function reviewShown({view, render}) {
     ...(s.gaps?.length ? {gaps: s.gaps.map(g => [g.name, g.note])} : {}),
     ...(s.note ? {note: s.note} : {}),
     ...(s.picture ? {drawn: true} : {}),
+    ...(s.picture && PART_PICTURES.has(s.id) ? {image: s.picture} : {}),
   }));
 }

@@ -111,12 +111,14 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
   let tools = null;         // declared at the conversation's first request, then never changed
   let about = null;         // the work this conversation is about (session.view().work)
   let briefed = null;       // the stage whose instructions the model was last given
+  let given = new Set();    // every stage whose instructions this conversation holds
 
   const state = () => ({connected: key !== null, busy, tokens: {...tokens}});
   const changed = () => { const s = state(); for (const fn of listeners) fn(s); };
 
   // ---- what the page tells the model -------------------------------------------
   function stageBrief(stage) {
+    given.add(stage.id);
     return [
       `<stage id="${stage.id}" title="${stage.title}">`,
       `This stage produces: ${stage.produces}`,
@@ -162,11 +164,15 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
     }
     // the person reopened an approved stage: the session's own sentence says what follows
     if (event.type === 'reopened') return `[From the page] ${event.say}`;
-    if (!event.approved) return `[From the page] The person did not approve the ${event.stage} stage, and it is open again. Their notes: ${event.notes}`;
+    // a stage of a side run is named with the part it builds (Portrayal #1997)
+    const stage = `the ${event.stage} stage${event.part ? ` of ${event.part}` : ''}`;
+    if (!event.approved) return `[From the page] The person did not approve ${stage}, and it is open again. Their notes: ${event.notes}`;
     // a later stage an approval sent back, with the failures to fix
     const back = (event.returned ?? []).map(r => `The ${r.stage} stage came back to review, because its checks now fail: `
       + `${r.failures.map(f => `${f.rule ?? f.check}: ${f.message}`).join(' ')} `).join('');
-    return `[From the page] The person approved the ${event.stage} stage. ${back}`
+    // the approval that finished a part: the session's own sentence says where the work is
+    if (event.built) return `[From the page] The person approved ${stage}. ${back}${event.say}`;
+    return `[From the page] The person approved ${stage}. ${back}`
       + (view.stage ? `The next stage is "${view.stage.title}".` : 'Every stage this page has is now approved: there is nothing more to build here yet. Tell the person so, briefly.');
   }
 
@@ -176,6 +182,7 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
       messages = [];
       tools = null;
       briefed = null;
+      given = new Set();
       about = view.work;
     }
     const content = [];
@@ -187,7 +194,11 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
     // a stage that has just opened brings its instructions with it
     if (view.stage?.state === 'open' && view.stage.id !== briefed) {
       briefed = view.stage.id;
-      content.push({type: 'text', text: `[From the page]\n${stageBrief(view.stage)}`});
+      // The stage a side run came back to was open before the run, and the
+      // conversation holds its instructions: only its tools are named again.
+      content.push({type: 'text', text: event.built && given.has(view.stage.id)
+        ? `[From the page] The open stage is "${view.stage.title}", as before the part was built. Tools open in this stage: ${session.tools().map(t => t.name).join(', ')}`
+        : `[From the page]\n${stageBrief(view.stage)}`});
     }
     return {role: 'user', content};
   }
@@ -294,6 +305,16 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
         if (!uses.length) break;
         const results = [];
         for (const u of uses) results.push(called(u, await session.call(u.name, u.input)));
+        // A CALL CAN OPEN ANOTHER STAGE (Portrayal #1997): the one that starts a
+        // side run, and the one that drops it. The stage that is open now is
+        // briefed with the answers, as a stage a verdict opened is.
+        const now = session.view().stage;
+        if (now?.state === 'open' && now.id !== briefed) {
+          briefed = now.id;
+          results.push({type: 'text', text: given.has(now.id)
+            ? `[From the page] The open stage is "${now.title}" again. Tools open in this stage: ${session.tools().map(t => t.name).join(', ')}`
+            : `[From the page]\n${stageBrief(now)}`});
+        }
         messages.push({role: 'user', content: results});
       }
     } catch (e) {

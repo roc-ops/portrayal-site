@@ -10,7 +10,7 @@ import assert from 'node:assert/strict';
 import {createSession, WAIT_MS} from '../../site/add/staged-session.js';
 import {createRelayLink, claudeCommand, QUIET_MS} from '../../site/add/relay-link.js';
 import {relayConfig} from '../../site/agent/relay.js';
-import {STAGES, SHEET, DEVICE, LOOK, host, sourced} from './staged-work.mjs';
+import {STAGES, SHEET, DEVICE, LOOK, PSU, host, lacking, sourced, toComponents} from './staged-work.mjs';
 
 const PANEL = {width: 440, height: 43.6, depth: 300, ru: 1, source: 'Datasheet p. 2, table 1'};
 
@@ -124,7 +124,9 @@ test('a relay that is listening is given the chat tools and the open stage\'s, a
   assert.deepEqual(relay.dials, [['ws://127.0.0.1:9333', ['webmcp.v1']]]);
   assert.deepEqual(relay.hello, {type: 'hello', ...PAGE});
   assert.deepEqual(relay.names().slice(0, 4), ['wait_for_person', 'say', 'read_stage', 'list_sources']);
-  assert.deepEqual(relay.names().slice(-2), ['remove_components', 'submit_stage_for_review']);
+  assert.equal(relay.names().at(-1), 'submit_stage_for_review');
+  // every stage's tools are there, the side run's among them (Portrayal #1997)
+  assert.ok(relay.names().includes('remove_components') && relay.names().includes('set_part_body'));
   assert.ok(relay.names().includes('set_panel'));
   assert.equal(new Set(relay.names()).size, relay.names().length, 'a tool two stages offer is given once');
   assert.ok(relay.names().includes('underlay_measure'));
@@ -162,6 +164,30 @@ test('a stage the person reopens reaches the desktop AI through its wait, and re
   // a tool of the reopened stage works again, and the panel waits its turn
   assert.equal((await relay.invoke('set_gap', {fact: 'weight', note: 'no document states it'})).isError, false);
   assert.match((await relay.invoke('set_panel', PANEL)).answer.refused, /not open yet\. It opens once the sources stage is approved/);
+});
+
+test('a part built in a side run reaches the desktop AI: read_stage gives the run\'s stage and its part, and the verdict says the part is built', async () => {
+  const {s, relay, up} = await connected({session: {host: host(lacking)}});
+  await toComponents(s);
+  up();
+  assert.equal((await relay.invoke('build_component', {ref: PSU})).isError, false);
+  const read = (await relay.invoke('read_stage')).answer;
+  assert.deepEqual([read.stage.id, read.stage.part], ['part-body', PSU]);
+  assert.match(read.stage.instructions, /The body is the contract/);
+  assert.deepEqual(read.tools, ['set_part_body', 'set_part_element', 'remove_part_elements', 'drop_component', 'submit_stage_for_review']);
+  assert.match(read.say, /^This stage is of the part acme\/psu-150w@1, which is built in a side run\./);
+  // a tool of the device's stage is refused in words while the part is built
+  assert.match((await relay.invoke('place_component', {id: 'p1', ref: PSU})).answer.refused, /waits while the part acme\/psu-150w@1 is built/);
+  await relay.invoke('set_part_body', {class: 'psu', w: 14.5, h: 10, description: 'Acme 150 W AC power supply.', source: 'Datasheet p. 7'});
+  await relay.invoke('submit_stage_for_review');
+  s.verdict({approved: true});
+  assert.deepEqual((await relay.invoke('wait_for_person')).answer, {type: 'verdict', stage: 'part-body', part: PSU, approved: true, next: 'part-face'});
+  await relay.invoke('draw_part_shape', {id: 'grille', shape: 'rect', x: 1.5, y: 1.5, w: 6, h: 7});
+  await relay.invoke('submit_stage_for_review');
+  s.verdict({approved: true});
+  const done = (await relay.invoke('wait_for_person')).answer;
+  assert.deepEqual([done.built, done.next], [{part: PSU, run: 'component'}, 'components']);
+  assert.equal((await relay.invoke('read_stage')).answer.stage.id, 'components');
 });
 
 test('the work opens on the sources stage with no device: read_stage gives that stage, and the AI names the device by a tool', async () => {

@@ -36,7 +36,9 @@ import {reviewShown} from './staged-review.js';
 const WHO = {person: 'You', agent: 'AI', review: 'Review', page: 'Page'};
 const FACTS = {'part-numbers': 'Part numbers', width: 'Width', height: 'Height', depth: 'Depth', 'rack-units': 'Rack units',
   weight: 'Weight', power: 'Power', airflow: 'Airflow'};
-const STATES = {approved: 'approved', open: 'open', review: 'waiting for your review', waiting: 'not started'};
+const STATES = {approved: 'approved', open: 'open', review: 'waiting for your review', waiting: 'not started',
+  paused: 'waiting while a part is built'};
+const RUNS = {open: 'being built', left: 'left half built', built: 'built'};
 const CARRY_ON = 'You choose at this stage\'s review: approving it carries on.';
 const named = ids => ids.map(id => `the ${id} stage`).join(' and ');
 const cited = s => (s?.document ? `${s.document}, page ${s.page}${s.where ? `, ${s.where}` : ''}` : '');
@@ -189,7 +191,9 @@ function showStage(view) {
   const s = view.stage;
   head.dataset.stage = s?.id ?? '';
   head.dataset.state = s?.state ?? 'done';
-  $('stagedStageTitle').textContent = s ? s.title : 'Every stage is approved';
+  // a stage of a side run is of one part, and says which (Portrayal #1997)
+  head.dataset.part = s?.part ?? '';
+  $('stagedStageTitle').textContent = s ? `${s.title}${s.part ? `: ${s.part}` : ''}` : 'Every stage is approved';
   $('stagedStageSays').textContent = s ? s.produces : '';
 }
 
@@ -208,6 +212,32 @@ function showStages(view) {
     }
     return el('li', {'data-stage': s.id, 'data-state': s.state}, parts);
   }));
+  showRuns(view);
+}
+
+// THE PARTS BUILT IN A SIDE RUN (Portrayal #1997): each part the library lacks
+// that is being built or is built, with its own stages. An approved stage of
+// a part is reopened here, by the person, as a stage of the device is.
+function showRuns(view) {
+  const box = $('stagedRuns');
+  box.dataset.count = String(view.runs.length);
+  box.hidden = !view.runs.length;
+  $('stagedRunList').replaceChildren(...view.runs.map(r => el('li', {'data-part': r.part, 'data-state': r.state}, [
+    el('span', {class: 'staged-stage-name', text: `${r.part}${r.for ? `, a shared candidate in place of ${r.for}` : ', a new vendor component'}`}),
+    el('span', {class: 'staged-stage-state', text: RUNS[r.state]}),
+    el('ol', {class: 'staged-run-stages'}, r.stages.map(s => {
+      const parts = [el('span', {class: 'staged-stage-name', text: s.title}), el('span', {class: 'staged-stage-state', text: STATES[s.state]})];
+      if (s.state === 'approved') {
+        const b = el('button', {type: 'button', class: 'staged-link', 'data-reopen-part': s.id, text: 'Reopen', 'aria-label': `Reopen ${s.title} of ${r.part}`});
+        b.addEventListener('click', () => {
+          const got = session.reopen(s.id, {part: r.part});
+          $('stagedReopenWhy').textContent = got.ok ? '' : got.refused;
+        });
+        parts.push(b);
+      }
+      return el('li', {'data-stage': s.id, 'data-state': s.state}, parts);
+    })),
+  ])));
 }
 
 function showReview(view) {
@@ -221,7 +251,10 @@ function showReview(view) {
     return;
   }
   box.dataset.stage = r.stage;
+  box.dataset.part = r.part ?? '';
   box.dataset.passed = String(r.passed);
+  $('stagedReviewPart').hidden = !r.part;
+  $('stagedReviewPart').textContent = r.part ? `This review is of the part ${r.part}, shown alone. It is seen on the face once it is placed.` : '';
   $('stagedReviewSays').textContent = r.passed
     ? 'The checks pass. Look at what this stage shows, then approve the stage or say what is wrong.'
     : `The checks still fail after ${r.attempts} attempts. Say what to do next; the stage cannot be approved as it is.`;
@@ -254,6 +287,7 @@ function showReview(view) {
 // which the checkout's local review page is made from too. It is drawn once
 // for a review and says when it is there: data-shown is the record it shows.
 let tablesRun = 0;
+const pictures = [];     // the blob URLs of the part pictures a review is showing
 async function showReviewTables(view) {
   const box = $('stagedReviewShows');
   const key = String(session.record().actions.length);
@@ -267,9 +301,17 @@ async function showReviewTables(view) {
   if (run !== tablesRun || !session.view().review) return;
   const table = (rows, cls) => el('table', {class: cls}, [el('tbody', {}, rows.map(r =>
     el('tr', {}, [el('th', {scope: 'row', text: r[0]}), ...r.slice(1).map(c => el('td', {text: String(c ?? '')}))])))]);
+  // A part's picture is shown here, AS AN IMAGE: the part is not on the
+  // drawing until it is placed, and its SVG is never put in the page as markup.
+  for (const url of pictures.splice(0)) URL.revokeObjectURL(url);
+  const picture = x => {
+    const url = URL.createObjectURL(new Blob([x.image], {type: 'image/svg+xml'}));
+    pictures.push(url);
+    return el('img', {class: 'staged-part-picture', 'data-part-picture': x.id, alt: x.says, src: url});
+  };
   box.replaceChildren(...shown.map(x => el('li', {'data-shows': x.id}, [
     el('p', {text: x.says}),
-    ...(x.drawn ? [el('p', {class: 'staged-hint', text: 'It is on the drawing, to the left.'})] : []),
+    ...(x.image ? [picture(x)] : x.drawn ? [el('p', {class: 'staged-hint', text: 'It is on the drawing, to the left.'})] : []),
     ...(x.note ? [el('p', {class: 'staged-hint', 'data-note': '', text: x.note})] : []),
     ...(x.rows.length ? [table(x.rows, 'staged-shown')] : []),
     ...(x.gaps ? [el('p', {class: 'staged-hint', text: 'Not found in the documents:'}), table(x.gaps, 'staged-shown staged-shown-gaps')] : []),
