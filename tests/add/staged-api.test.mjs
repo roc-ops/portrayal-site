@@ -6,12 +6,10 @@
 // No model is called and no key is needed.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {readFileSync} from 'node:fs';
 import {createSession} from '../../site/add/staged-session.js';
-import {createApiConnection, keyStore, PROVIDER} from '../../site/add/staged-api.js';
+import {aiStatus, createApiConnection, keyStore, PROVIDER} from '../../site/add/staged-api.js';
+import {STAGES, SHEET, DEVICE, LOOK, host, sourced} from './staged-work.mjs';
 
-const STAGES = JSON.parse(readFileSync(new URL('../../assets/dist/proposal/stages.json', import.meta.url), 'utf8'));
-const DEVICE = {vendor: 'acme', name: 'sw-48', manufacturer: 'Acme', model: 'SW-48'};
 const PANEL = {width: 440, height: 43.6, depth: 300, ru: 1, source: 'The person said so'};
 const KEY = 'sk-ant-test-not-a-key';
 
@@ -49,12 +47,19 @@ async function until(what, cond) {
   assert.fail(`never happened: ${what}`);
 }
 
-async function open(replies, {start = true} = {}) {
-  const session = await createSession({stages: STAGES, lint: async () => ({problems: []}), store: memory()});
-  if (start) await session.start(DEVICE);
+const create = store => createSession({stages: STAGES, lint: async () => ({problems: []}), store, host: host()});
+
+// A session and a connection over the scripted provider. The work is taken to
+// the panel stage first, by a stand-in agent, unless `panel` is false: then it
+// is a new work, on the sources stage, with no device. `chat` is what was said
+// from here on.
+async function open(replies, {panel = true} = {}) {
+  const session = await create(memory());
+  if (panel) await sourced(session);
+  const from = session.view().chat.length;
   const p = provider(replies);
   const connection = createApiConnection({session, fetch: p.fetch, waitMs: 20, retryMs: 1});
-  const chat = () => session.view().chat.map(c => [c.from, c.text]);
+  const chat = () => session.view().chat.slice(from).map(c => [c.from, c.text]);
   return {session, connection, chat, ...p};
 }
 
@@ -84,7 +89,7 @@ test('a typed message goes to the provider with the key, the stage\'s instructio
   assert.equal(first.body.model, 'claude-opus-5-5');
 
   // the tools are the stage definition's, in the provider's shape
-  const panel = STAGES.stages[0];
+  const panel = STAGES.stages.find(st => st.id === 'panel');
   const sent = first.body.tools.find(x => x.name === 'set_panel');
   assert.deepEqual(sent, {name: 'set_panel', description: panel.tools[0].description, input_schema: panel.tools[0].inputSchema});
   assert.ok(first.body.tools.some(x => x.name === 'submit_stage_for_review'));
@@ -248,8 +253,8 @@ test('a provider error is shown in the chat in plain words, as the page\'s and n
 
 test('after a reload the model is told how the work stands: the file, the chat so far, and a review that is waiting', async t => {
   const store = memory();
-  const first = await createSession({stages: STAGES, lint: async () => ({problems: []}), store});
-  await first.start(DEVICE);
+  const first = await create(store);
+  await sourced(first);
   first.person('1 RU, 440 wide.');
   await first.next({timeoutMs: 5});
   await first.call('set_panel', PANEL);
@@ -257,7 +262,7 @@ test('after a reload the model is told how the work stands: the file, the chat s
   await first.call('submit_stage_for_review', {});
   await first.saved();
 
-  const session = await createSession({stages: STAGES, lint: async () => ({problems: []}), store});
+  const session = await create(store);
   const p = provider([{content: [text('It is waiting for your review.')]}]);
   const connection = createApiConnection({session, fetch: p.fetch, waitMs: 20, retryMs: 1});
   t.after(() => connection.stop());
@@ -272,17 +277,99 @@ test('after a reload the model is told how the work stands: the file, the chat s
   assert.equal((said.match(/Where were we\?/g) ?? []).length, 1, 'what was just typed is said once, not also as chat so far');
 });
 
-test('starting another device starts another conversation', async t => {
-  const {session, connection, requests, chat} = await open([{content: [text('One.')]}, {content: [text('Two.')]}]);
+test('a new work has no device: the model is given the sources stage, and naming the device does not start the conversation again', async t => {
+  const named = {...DEVICE, form: 'fixed', document: SHEET, page: 1};
+  const {session, connection, requests, chat} = await open([
+    {stop_reason: 'tool_use', content: [text('I will read your documents.'), use('tu_1', 'list_sources', {}), use('tu_2', 'set_device', named)]},
+    {content: [text('It is the Acme SW-48.')]},
+    {content: [text('Yes, the SW-48.')]},
+  ], {panel: false});
+  t.after(() => connection.stop());
+  assert.equal(session.view().device, null);
+  connection.connect(KEY);
+  session.person('Here is the datasheet.');
+  await until('the model named the device', () => chat().at(-1)?.[1] === 'It is the Acme SW-48.');
+  assert.deepEqual(session.view().device, {...DEVICE, profile: 'networking'});
+
+  const sources = STAGES.stages.find(st => st.id === 'sources');
+  const said = requests[0].body.messages[0].content.map(b => b.text).join('\n');
+  assert.match(said, /No device is named yet/);
+  assert.ok(said.includes(sources.instructions), 'the first stage\'s instructions are given whole');
+  assert.match(said, /Tools open in this stage: list_sources, read_page, look_at_page, set_device/);
+  assert.ok(said.includes('Here is the datasheet.'));
+  assert.doesNotMatch(said, /already under way/, 'a new work is not described as one that was reloaded');
+
+  // the device was null and is now named: it is the same work and the same conversation
+  session.person('Is that the SW-48?');
+  await until('the second answer', () => chat().at(-1)[1] === 'Yes, the SW-48.');
+  const was = requests[1].body.messages, now = requests[2].body.messages;
+  assert.deepEqual(now.slice(0, was.length), was, 'nothing the model was given was taken away when it named the device');
+  assert.equal(now.at(-1).content.at(-1).text, 'Is that the SW-48?');
+  assert.equal(now.filter(m => m.role === 'user' && m.content.some(b => b.text?.includes('<stage '))).length, 1, 'the stage is briefed once');
+});
+
+test('a look at a page reaches the model as a picture, with the numbers that go with it as text', async t => {
+  const {session, connection, requests, chat} = await open([
+    {stop_reason: 'tool_use', content: [use('tu_1', 'look_at_page', {document: SHEET, page: 2}), use('tu_2', 'read_page', {document: SHEET, page: 2})]},
+    {content: [text('I can see the front panel.')]},
+  ], {panel: false});
+  t.after(() => connection.stop());
+  session.tell('provider');
+  connection.connect(KEY);
+  session.person('Look at page 2.');
+  await until('the answer', () => chat().at(-1)?.[1] === 'I can see the front panel.');
+  const [looked, read] = requests[1].body.messages.at(-1).content;
+  assert.equal(looked.tool_use_id, 'tu_1');
+  assert.deepEqual(looked.content.map(b => b.type), ['text', 'image']);
+  assert.deepEqual(looked.content[1], {type: 'image', source: {type: 'base64', media_type: 'image/png', data: LOOK.image.data}});
+  const {image, ...numbers} = LOOK;
+  assert.deepEqual(JSON.parse(looked.content[0].text), {ok: true, result: {document: SHEET, page: 2, ...numbers}});
+  assert.ok(!JSON.stringify(requests[1].body).replace(JSON.stringify(looked.content[1]), '').includes(image.data), 'the picture is sent once, and not also as text');
+  // an answer with no picture is text, as before
+  assert.equal(typeof read.content, 'string');
+  assert.match(JSON.parse(read.content).result.text, /440 x 43.6 x 300 mm/);
+});
+
+test('a page the person was not told about is not looked at: the model is given the refusal, and no picture', async t => {
+  const {session, connection, requests, chat} = await open([
+    {stop_reason: 'tool_use', content: [use('tu_1', 'look_at_page', {document: SHEET, page: 2})]},
+    {content: [text('Please press OK on the notice.')]},
+  ], {panel: false});
   t.after(() => connection.stop());
   connection.connect(KEY);
+  session.person('Look at page 2.');
+  await until('the answer', () => chat().at(-1)?.[1] === 'Please press OK on the notice.');
+  const [refused] = requests[1].body.messages.at(-1).content;
+  assert.match(JSON.parse(refused.content).refused, /has not been told yet/);
+});
+
+test('starting over starts another conversation, about a work with no device yet', async t => {
+  const {session, connection, requests} = await open([{content: [text('One.')]}, {content: [text('Two.')]}]);
+  t.after(() => connection.stop());
+  const last = () => session.view().chat.at(-1)?.text;
+  connection.connect(KEY);
   session.person('First device.');
-  await until('the first answer', () => chat().at(-1)[1] === 'One.');
-  await session.start({vendor: 'acme', name: 'rt-2', manufacturer: 'Acme', model: 'RT-2'});
+  await until('the first answer', () => last() === 'One.');
+  assert.match(requests[0].body.messages[0].content[0].text, /Acme SW-48/);
+  await session.startOver();
   session.person('Second device.');
-  await until('the second answer', () => chat().at(-1)?.[1] === 'Two.');
+  await until('the second answer', () => last() === 'Two.');
   assert.equal(requests[1].body.messages.length, 1);
-  assert.match(requests[1].body.messages[0].content[0].text, /Acme RT-2/);
+  const said = requests[1].body.messages[0].content.map(b => b.text).join('\n');
+  assert.match(said, /No device is named yet/);
+  assert.doesNotMatch(said, /Acme|First device/);
+  assert.deepEqual(requests[1].body.tools, requests[0].body.tools);
+});
+
+test('one status line speaks for both connections: it never says no AI is connected while the relay\'s is', () => {
+  const none = {connected: false, busy: false};
+  assert.equal(aiStatus(none), 'No AI is connected. What you type waits until one is.');
+  assert.equal(aiStatus(none, 'off'), aiStatus(none));
+  assert.match(aiStatus(none, 'connected'), /^Your Claude is connected/);
+  assert.doesNotMatch(aiStatus(none, 'connected'), /No AI/);
+  for (const waiting of ['looking', 'relay', 'refused']) assert.match(aiStatus(none, waiting), /^No AI is connected yet: this page is waiting for Claude on your computer/);
+  assert.equal(aiStatus({connected: true, busy: true}), 'The AI is working…');
+  assert.equal(aiStatus({connected: true, busy: false}, 'off'), 'The AI is waiting for you.');
 });
 
 // A storage as the browser's two are: what one tab holds, and what the device keeps.

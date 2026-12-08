@@ -10,6 +10,7 @@
 //   c.connect(key)       start answering with this key
 //   c.disconnect()       stop; the conversation and anything unanswered are kept
 //   c.state()            {connected, busy, tokens: {input, output}}
+//   aiStatus(state, relay)   the page's one line on whether an AI is there
 //   c.on(fn)             fn(state) after every change; returns the unsubscribe
 //   c.stop()             end for good (a test's tidy-up)
 //
@@ -30,6 +31,16 @@
 //   - a stage's instructions arrive in a user turn when the stage opens.
 // That is also what lets the provider's cache hold the conversation so far.
 //
+// ONE CONVERSATION PER WORK (Portrayal #1992). A work opens on the sources
+// stage with no device: the model names it with set_device, and may correct
+// the name. So a work is told apart by session.view().work, which changes
+// only when the person starts over, and never by the device.
+//
+// A PICTURE IS SENT AS A PICTURE. look_at_page answers with `image:
+// {mediaType, data}`. The model is given it as an image block inside the tool
+// result, with the rest of the answer (the numbers that turn a point on the
+// picture into figure pixels) as text beside it.
+//
 // THE KEY is sent to PROVIDER and nowhere else: this file has no other
 // address in it, and the page's Content-Security-Policy allows no other.
 
@@ -49,7 +60,7 @@ const RETRIES = 2;
 const FRAMING = `You are building a model of a piece of network hardware for Portrayal, an open library of hardware drawings, on Portrayal's "Add a device" web page. You work with one person, usually a network engineer and not a programmer. They watch the device being drawn as you build it.
 
 How the page works:
-- The device is built in stages. One stage is open at a time. The page gives you each stage's instructions when it opens, inside <stage> tags in a message marked as from the page.
+- The device is built in stages. One stage is open at a time. The first stage reads the person's documents and names the device: nothing about the device is asked of the person on a form. The page gives you each stage's instructions when it opens, inside <stage> tags in a message marked as from the page.
 - You change the device only by calling the page's tools. Each stage has its own tools; a tool whose stage is not open is refused with a sentence that says why.
 - The stage instructions are a section of Portrayal's modelling guide, which was written for someone working in a checkout of the repository. Where it tells the reader to run shell commands, edit device.yaml, run the linter or build and look at a render, the page does that here: the tools write the file, the page draws it after every call, and the page runs the stage's checks when you submit. Never ask the person to run a command, open a file or install anything. Parts of the guide that need something this page does not give you yet can be left: say so in a sentence if it matters.
 - When the stage's work is done, call submit_stage_for_review. The page runs the checks. If they fail it tells you what failed: fix that and submit again. If a stage review opens, the person answers it on the page, and their verdict comes to you as the next message: an approval, or notes saying what is wrong.
@@ -57,6 +68,7 @@ How the page works:
 
 How to work:
 - Sizes and positions come from what the person tells you, from their documents, or from a tool's answer. Never estimate one from memory of a similar product. If you do not have a number, ask for it.
+- The person's documents are read with the page's tools. A look at a page comes back as a picture, with the numbers that turn a point on the picture into pixels of the figure.
 - Everything you write is shown to the person in the page's chat. Keep it short and in plain words: what you did, with the numbers, or the one question you need answered. Millimetres unless they use something else.
 - When the person corrects something, make the change with a tool, say what changed, and submit the stage again if it was under review.`;
 
@@ -97,7 +109,7 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
   // reload a new one starts, and is told how the page stands.
   let messages = [];
   let tools = null;         // declared at the conversation's first request, then never changed
-  let about = null;         // the device this conversation is about
+  let about = null;         // the work this conversation is about (session.view().work)
   let briefed = null;       // the stage whose instructions the model was last given
 
   const state = () => ({connected: key !== null, busy, tokens: {...tokens}});
@@ -116,11 +128,12 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
     ].join('\n');
   }
 
-  // How the page stands, for a conversation that is starting: a new device, or
-  // work already under way that this tab reloaded.
+  // How the page stands, for a conversation that is starting: a new work, or
+  // one already under way that this tab reloaded.
   function opening(view, event) {
     const d = view.device;
-    const lines = [`[From the page] The device is the ${d.manufacturer} ${d.model} (library path ${d.vendor}/${d.name}).`];
+    const lines = [d ? `[From the page] The device is the ${d.manufacturer} ${d.model} (library path ${d.vendor}/${d.name}).`
+      : '[From the page] No device is named yet. The first stage names it, from the person\'s documents and what they tell you.'];
     const earlier = view.chat.slice();
     // the event being handed over now is the chat's last line; it is not "earlier"
     if (event.type === 'message' && earlier.at(-1)?.from === 'person' && earlier.at(-1).text === event.text) earlier.pop();
@@ -150,12 +163,11 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
 
   function userTurn(event) {
     const view = session.view();
-    const device = JSON.stringify(view.device);
-    if (device !== about) {            // another device was started: another conversation
+    if (view.work !== about) {         // the person started over: another conversation
       messages = [];
       tools = null;
       briefed = null;
-      about = device;
+      about = view.work;
     }
     const content = [];
     if (!messages.length) {
@@ -227,6 +239,18 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
   const answer = (use, value, bad = false) =>
     ({type: 'tool_result', tool_use_id: use.id, content: typeof value === 'string' ? value : JSON.stringify(value), ...(bad ? {is_error: true} : {})});
 
+  // What the session answered a call, for the model. A picture in the answer
+  // goes as a picture: as JSON text it would cost many tokens and show nothing.
+  function called(use, r) {
+    const image = r.ok ? r.result?.image : null;
+    if (!(image?.data && image.mediaType)) return answer(use, r);
+    const {image: _, ...rest} = r.result;
+    return {type: 'tool_result', tool_use_id: use.id, content: [
+      {type: 'text', text: JSON.stringify({ok: true, result: rest})},
+      {type: 'image', source: {type: 'base64', media_type: image.mediaType, data: image.data}},
+    ]};
+  }
+
   // One turn: ask, run what the model calls, ask again, until it has nothing
   // more to do before the person speaks.
   async function turn() {
@@ -260,7 +284,7 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
         if (reply.stop_reason === 'pause_turn') continue;
         if (!uses.length) break;
         const results = [];
-        for (const u of uses) results.push(answer(u, await session.call(u.name, u.input)));
+        for (const u of uses) results.push(called(u, await session.call(u.name, u.input)));
         messages.push({role: 'user', content: results});
       }
     } catch (e) {
@@ -289,6 +313,16 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
     state,
     on(fn) { listeners.add(fn); return () => listeners.delete(fn); },
   };
+}
+
+// THE PAGE'S ONE LINE ON WHETHER AN AI IS THERE, whichever connection it came
+// by. `relay` is the subscription connection's state (relay-link.js: off,
+// looking, relay, connected, refused). Only one of the two is ever on.
+export function aiStatus({connected, busy}, relay = 'off') {
+  if (connected) return busy ? 'The AI is working…' : 'The AI is waiting for you.';
+  if (relay === 'connected') return 'Your Claude is connected through your subscription. Type in the chat box.';
+  if (relay !== 'off') return 'No AI is connected yet: this page is waiting for Claude on your computer. What you type waits until it is.';
+  return 'No AI is connected. What you type waits until one is.';
 }
 
 // WHERE THE KEY IS KEPT. By default in the tab's own storage: a reload of this

@@ -4473,6 +4473,35 @@ def check_add_underlay(page, base):
 RELAY_WS = "ws://127.0.0.1:9333"
 
 
+def staged_to_panel(page):
+    """The staged page's sources stage built and approved, so the panel stage
+    is open: a work opens on the sources stage with no start form (Portrayal
+    #1992), and the connection checks are about the panel. A stand-in agent
+    calls the session's tools, as check_add_staged does, and the person's
+    approval is a click. No document is opened: the device is named and the
+    facts are stated without one, and there is no figure. Returns what went
+    wrong, or None."""
+    call = lambda name, args=None: page.evaluate("([n, a]) => window.addStaged.session.call(n, a ?? {})", [name, args])
+    at = {"document": "sheet.pdf", "page": 1}
+    got = call("set_device", {"vendor": "acme", "name": "sw-48", "manufacturer": "Acme", "model": "SW-48", "form": "fixed", **at})
+    if not got.get("ok"):
+        return f"set_device answered {got}"
+    for fact, value in {"part-numbers": "SW-48-AC", "width": "440 mm", "height": "43.6 mm", "depth": "300 mm",
+                        "rack-units": "1", "power": "150 W", "airflow": "front to back"}.items():
+        call("set_fact", {"fact": fact, "value": value, **at})
+    call("no_figure", {"reason": "only a photograph"})
+    got = call("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "open":
+        return f"the sources stage did not open its review: {got}"
+    page.wait_for_selector("#stagedReview[data-stage='sources']:not([hidden])", timeout=READY_MS)
+    page.click("#stagedApprove")
+    got = page.evaluate("() => window.addStaged.session.next({timeoutMs: 5000})")
+    if got != {"type": "verdict", "stage": "sources", "approved": True, "next": "panel"}:
+        return f"the approval of the sources reached the agent as {got}"
+    page.wait_for_selector("#stagedStage[data-stage='panel'][data-state='open']", timeout=READY_MS)
+    return None
+
+
 @extra("add-staged.html by subscription: one copied command, a waiting state that finds a relay started after the page, every answer in the page's chat, the drawing after a relayed call, and the same connection and stage after a reload")
 def check_add_staged_relay(page, base):
     bad = []
@@ -4525,9 +4554,12 @@ def check_add_staged_relay(page, base):
     state = lambda want, ms=READY_MS: page.wait_for_selector(f"#stagedRelay[data-state='{want}']", timeout=ms)
     says = lambda: page.text_content("#stagedRelaySays") or ""
     chat = lambda: page.evaluate("() => [...document.querySelectorAll('#stagedChat .staged-say')].map(n => [n.dataset.from, n.textContent])")
-    TOOLS = ["wait_for_person", "say", "read_stage", "set_panel", "submit_stage_for_review"]
+    TOOLS = ["wait_for_person", "say", "read_stage", "list_sources"]
+    PANEL_TOOLS = ["set_panel", "underlay_measure", "underlay_status", "submit_stage_for_review"]
+    actions = lambda: page.evaluate("() => window.addStaged.session.record().actions.length")
+    status = lambda: page.text_content("#stagedApiStatus") or ""
 
-    # 1. OFF UNTIL ASKED, and offered before a device is started. No socket is
+    # 1. OFF UNTIL ASKED, and offered before a device is named. No socket is
     # asked for, and nothing of the relay's is loaded.
     try:
         state("off")
@@ -4575,22 +4607,35 @@ def check_add_staged_relay(page, base):
     if "Waiting for your AI to start" not in says():
         bad.append(f"relay: with a relay and no AI yet the page says {says()!r}")
     # The relay is given every tool at once; the page refuses what is not open.
-    if not until(lambda: relay["tools"] is not None) or relay["tools"][:5] != TOOLS or "underlay_measure" not in relay["tools"]:
+    if not until(lambda: relay["tools"] is not None) or relay["tools"][:4] != TOOLS or relay["tools"][-2:] != PANEL_TOOLS[::3] \
+            or len(set(relay["tools"])) != len(relay["tools"]) or "underlay_measure" not in relay["tools"]:
         bad.append(f"relay: the relay is given {relay['tools']}")
     given = relay["tools"]
+    # The work opens on the sources stage, with no device and no start form
+    # (#1992): the AI reads that stage, and a later stage's tool is refused.
+    stage = invoke("read_stage").get("answer", {})
+    if (stage.get("stage") or {}).get("id") != "sources" or (stage.get("tools") or [])[:4] != ["list_sources", "read_page", "look_at_page", "set_device"]:
+        bad.append(f"relay: on a new work read_stage did not give the sources stage: {str(stage)[:200]}")
     got = invoke("set_panel", {"width": 440, "height": 88, "depth": 300, "ru": 2, "source": "Datasheet p. 2"})
-    if got.get("isError") is not True or "No device is started" not in got.get("answer", {}).get("refused", ""):
-        bad.append(f"relay: set_panel before a device is started answered {got}")
+    if got.get("isError") is not True or "which is not open yet" not in got.get("answer", {}).get("refused", ""):
+        bad.append(f"relay: set_panel before the panel stage is open answered {got}")
+    # ONE STATUS LINE: a relay with no AI behind it yet... the AI has now called,
+    # so the page's one line above the chat says it is there.
+    state("connected")
+    if "No AI is connected" in status() or "Your Claude is connected" not in status():
+        bad.append(f"relay: with the AI connected through the relay the page's status line reads {status()!r}")
+    if not page.is_disabled("#stagedApiConnect") or "Claude on your computer" not in (page.text_content("#stagedApiWhy") or ""):
+        bad.append(f"relay: while the subscription connection is on, a key can still be connected, or the form does not say why: {page.text_content('#stagedApiWhy')!r}")
     hello = relay["hello"] or {}
     if (hello.get("origin"), hello.get("url")) != (base, f"{base}/add-staged.html") or not hello.get("tabId"):
         bad.append(f"relay: the page told the relay it is {hello}")
 
     # 4. THE PERSON TYPES ON THE PAGE AND READS THE ANSWER THERE. The agent's
     # first call shows it as connected.
-    page.fill("#stagedManufacturer", "Acme")
-    page.fill("#stagedModel", "SW 48")
-    page.click("#stagedStart")
-    page.wait_for_selector("#stagedStage[data-stage='panel'][data-state='open']", timeout=READY_MS)
+    wrong = staged_to_panel(page)
+    if wrong:
+        return bad + [f"relay: the panel stage was not reached: {wrong}"]
+    said0 = len(chat())
     page.fill("#stagedSay", "It is 440 mm wide and 2 RU.")
     page.click("#stagedSend")
     got = invoke("wait_for_person")
@@ -4598,18 +4643,19 @@ def check_add_staged_relay(page, base):
         bad.append(f"relay: what the person typed reached the AI as {got}")
     state("connected")
     invoke("say", {"text": "I will set the panel from that."})
-    if chat() != [["person", "It is 440 mm wide and 2 RU."], ["agent", "I will set the panel from that."]]:
+    if chat()[said0:] != [["person", "It is 440 mm wide and 2 RU."], ["agent", "I will set the panel from that."]]:
         bad.append(f"relay: the chat shows {chat()}")
     stage = invoke("read_stage").get("answer", {})
-    if (stage.get("stage") or {}).get("id") != "panel" or len(stage["stage"].get("instructions", "")) < 100 or stage.get("tools") != TOOLS[3:]:
+    if (stage.get("stage") or {}).get("id") != "panel" or len(stage["stage"].get("instructions", "")) < 100 or stage.get("tools") != PANEL_TOOLS:
         bad.append(f"relay: read_stage did not give the panel stage's instructions and tools: {str(stage)[:200]}")
 
     # 5. THE DRAWING FOLLOWS A RELAYED CALL, and a refusal reaches the AI as an
     # error it can read.
+    at = actions()
     got = invoke("set_panel", {"width": 440, "height": 88, "depth": 300, "ru": 2, "source": "Datasheet p. 2"})
     if got.get("isError") is not False:
         return bad + [f"relay: set_panel through the relay answered {got}"]
-    page.wait_for_selector("#stagedDrawing[data-record='1']", timeout=READY_MS)
+    page.wait_for_selector(f"#stagedDrawing[data-record='{at + 1}']", timeout=READY_MS)
     width = page.evaluate("() => +document.querySelector('#stagedDrawing image.staged-model')?.getAttribute('width')")
     if width != 440:
         bad.append(f"relay: the panel the AI set is drawn {width} mm wide, not 440")
@@ -4651,6 +4697,8 @@ def check_add_staged_relay(page, base):
     state("off")
     if page.is_visible("#stagedRelayCommand"):
         bad.append("relay: the command still shows while the switch is off")
+    if "No AI is connected." not in status() or page.is_disabled("#stagedApiConnect") or (page.text_content("#stagedApiWhy") or ""):
+        bad.append(f"relay: with the switch off the status line reads {status()!r}, or the key form is still held")
     if page.evaluate("() => { try { return localStorage.getItem('portrayal.add.relay'); } catch { return null; } }") != "off":
         bad.append("relay: switching off was not remembered")
     dials = len(relay["dials"])
@@ -4661,7 +4709,10 @@ def check_add_staged_relay(page, base):
     # 8. ONE AI AT A TIME. Both connections read the same chat, so while the
     # API key connection (#1990) is connected the relay is off and says why.
     # The key panel shows its state as #stagedApi[data-connected]; no key and
-    # no provider is needed to stand in for it.
+    # no provider is needed to stand in for it. The stand-in relay is down
+    # for this: with it up the page passes through "looking" in a few
+    # milliseconds, too briefly to be waited for.
+    relay["up"] = False
     page.check("#stagedRelayOn")
     state("looking")
     page.evaluate("() => { document.getElementById('stagedApi').dataset.connected = 'true'; }")
@@ -5097,13 +5148,21 @@ def check_add_staged_api(page, base):
     def says(text):
         page.fill("#stagedSay", text)
         page.click("#stagedSend")
+    # the subscription connection's socket is answered by nobody, and no real one opens
+    page.route_web_socket(re.compile(r"^wss?://"), lambda ws: None)
+    page.on("websocket", lambda ws: bad.append(f"staged api: the check let a real socket open to {ws.url}"))
 
     page.goto(f"{base}/add-staged.html", wait_until="load")
     load()
-    page.fill("#stagedManufacturer", "Acme")
-    page.fill("#stagedModel", "SW 48")
-    page.click("#stagedStart")
-    page.wait_for_selector("#stagedStage[data-stage='panel'][data-state='open']", timeout=READY_MS)
+    page.evaluate("() => { try { localStorage.removeItem('portrayal.add.relay'); } catch {} }")
+    # A work opens on the sources stage with no start form (#1992). With no key
+    # the connection reads nothing from the session, so a stand-in agent takes
+    # the work to the panel stage, which is what the scripted model builds.
+    wrong = staged_to_panel(page)
+    if wrong:
+        return bad + [f"staged api: the panel stage was not reached: {wrong}"]
+    said0 = len(chat())
+    at = page.evaluate("() => window.addStaged.session.record().actions.length")
 
     # 1. THE PAGE SAYS WHERE THE KEY IS KEPT AND WHERE IT IS SENT, before one is given.
     where = page.text_content("#stagedApiWhere")
@@ -5119,6 +5178,25 @@ def check_add_staged_api(page, base):
     if sent or "No AI is connected" not in page.text_content("#stagedApiStatus"):
         bad.append(f"staged api: with no key the page sent {len(sent)} request(s), or does not say no AI is connected")
 
+    # ONE AI AT A TIME, FROM THIS SIDE: while the subscription connection is
+    # switched on, no key is taken and the form says why. (The other side, a
+    # relay that yields to a connected key, is check_add_staged_relay's.)
+    page.check("#stagedRelayOn")
+    page.wait_for_selector("#stagedRelay[data-state='looking']", timeout=READY_MS)
+    page.wait_for_selector("#stagedApiConnect:disabled", timeout=READY_MS)
+    if "Claude on your computer" not in (page.text_content("#stagedApiWhy") or "") or "waiting for Claude on your computer" not in page.text_content("#stagedApiStatus"):
+        bad.append(f"staged api: with the subscription connection on the key form says {page.text_content('#stagedApiWhy')!r} and the status line {page.text_content('#stagedApiStatus')!r}")
+    page.evaluate(f"() => {{ const f = document.getElementById('stagedApiForm'); document.getElementById('stagedApiKey').disabled = false; "
+                  f"document.getElementById('stagedApiKey').value = '{KEY}'; f.requestSubmit(); }}")
+    page.wait_for_timeout(300)
+    if sent or page.get_attribute("#stagedApi", "data-connected") != "false" or stores()[0]:
+        bad.append("staged api: a key was connected or stored while the subscription connection was on")
+    page.uncheck("#stagedRelayOn")
+    page.wait_for_selector("#stagedApiConnect:enabled", timeout=READY_MS)
+    if (page.text_content("#stagedApiWhy") or "") or "No AI is connected." not in page.text_content("#stagedApiStatus"):
+        bad.append("staged api: with the subscription connection off again the key form is still held")
+    page.evaluate("() => { try { localStorage.removeItem('portrayal.add.relay'); } catch {} }")
+
     # 3. A KEY, AND THE MODEL BUILDS THE PANEL through the page's tools and
     # answers in the page's chat. The review opens because the page's own
     # checks passed (real lint, in the page's Python).
@@ -5129,7 +5207,7 @@ def check_add_staged_api(page, base):
         idle()
     except Exception:
         return bad + [f"staged api: the scripted model did not reach a stage review: chat {chat()}, {len(sent)} request(s)"]
-    if chat() != [["person", "It is a 1 RU switch, 440 x 43.6 x 300 mm."], ["agent", "I will set the panel."], ["agent", "The panel is ready for your review."]]:
+    if chat()[said0:] != [["person", "It is a 1 RU switch, 440 x 43.6 x 300 mm."], ["agent", "I will set the panel."], ["agent", "The panel is ready for your review."]]:
         bad.append(f"staged: the chat reads {chat()}")
     first = sent[0] if sent else {"url": "", "headers": {}, "body": {}}
     if first["url"] != PROVIDER or first["headers"].get("x-api-key") != KEY:
@@ -5140,7 +5218,7 @@ def check_add_staged_api(page, base):
         bad.append(f"staged api: the model was given the tools {tools}")
     if "The rack face is not the chassis" not in told or "1 RU switch" not in told:
         bad.append("staged api: the model was not given the stage's instructions from the guide with what the person typed")
-    page.wait_for_selector("#stagedDrawing[data-record='2']", timeout=READY_MS)
+    page.wait_for_selector(f"#stagedDrawing[data-record='{at + 2}']", timeout=READY_MS)
     if page.evaluate("() => +document.querySelector('#stagedDrawing image.staged-model')?.getAttribute('width')") != 440:
         bad.append("staged api: the panel the model set is not drawn")
 
@@ -5160,7 +5238,7 @@ def check_add_staged_api(page, base):
     page.fill("#stagedNotes", "About 2 mm too wide.")
     page.click("#stagedSendNotes")
     try:
-        page.wait_for_selector("#stagedDrawing[data-record='5']", timeout=READY_MS)
+        page.wait_for_selector(f"#stagedDrawing[data-record='{at + 5}']", timeout=READY_MS)
         page.wait_for_selector("#stagedReview:not([hidden])", timeout=READY_MS)
         idle()
     except Exception:

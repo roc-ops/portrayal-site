@@ -43,6 +43,9 @@
 //   page to relay   hello {tabId, origin, url, title}
 //                   tools/list {tools}
 //                   result {callId, result: {content, isError}}
+// `content` is MCP's: text items, and an image item {type: 'image', data,
+// mimeType} for the picture look_at_page answers with, so the AI sees the page
+// and is not handed its base64 as text.
 //                   pong
 // The relay gives up on an invoke after 65 seconds. wait_for_person answers
 // "nothing yet" after 50 (staged-session.js WAIT_MS), so a silence costs the
@@ -146,7 +149,6 @@ export function createRelayLink({session, socket, timers, page, onState = () => 
   function readStage() {
     const view = session.view();
     const names = session.tools().map(t => t.name);
-    if (!view.device) return {stage: null, tools: names, say: 'No device is started yet. The person starts one on the page: wait for them.'};
     const st = view.stage;
     if (!st) return {stage: null, tools: names, review: 'not open', say: 'Every stage is approved. Nothing is left to build here.'};
     return {
@@ -156,6 +158,15 @@ export function createRelayLink({session, socket, timers, page, onState = () => 
       say: view.review ? 'The stage review is open. The person answers it on the page: wait for their verdict.'
         : `Build this stage with its tools, then call ${SUBMIT}.`,
     };
+  }
+
+  // What the session answered, as MCP content. A picture goes as a picture.
+  function content(r) {
+    if (!r.ok) return [{type: 'text', text: JSON.stringify({refused: r.refused})}];
+    const image = r.result?.image;
+    if (!(image?.data && image.mediaType)) return [{type: 'text', text: JSON.stringify(r.result)}];
+    const {image: _, ...rest} = r.result;
+    return [{type: 'text', text: JSON.stringify(rest)}, {type: 'image', data: image.data, mimeType: image.mediaType}];
   }
 
   const WAIT = 'wait_for_person';
@@ -177,7 +188,7 @@ export function createRelayLink({session, socket, timers, page, onState = () => 
         if (toolName === WAIT && r.ok && r.result.type !== 'nothing-yet') kept.push(r.result);
         return;
       }
-      result = {content: [{type: 'text', text: JSON.stringify(r.ok ? r.result : {refused: r.refused})}], isError: !r.ok};
+      result = {content: content(r), isError: !r.ok};
     } catch (e) {
       // the session answers an agent's mistakes in words; this is a fault of the page's own
       if (from !== ws) return;
