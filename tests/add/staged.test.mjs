@@ -78,11 +78,19 @@ test('the work opens on the sources stage with no start form: the agent names th
   assert.deepEqual(s.view().sources.gaps, [{fact: 'airflow', note: 'no document states it'}]);
 });
 
-test('the person is told before anything is drawn when the library holds the device or it is a modular chassis', async () => {
+test('a device the library already holds is told to the person, who may carry on; a modular chassis stops the work', async () => {
   const held = await open({host: host({known: async () => ({ref: 'acme/sw-48'})})});
   await held.call('set_device', SET_DEVICE);
-  assert.deepEqual(held.view().sources.stops.map(x => x.id), ['in-library']);
-  assert.match(held.view().sources.stops[0].says, /Acme SW-48 is already in the library, as acme\/sw-48/);
+  // told before anything is drawn, and not a stop: the library's device will be used in place of theirs
+  assert.deepEqual(held.view().sources.stops, []);
+  assert.deepEqual(held.view().sources.notices.map(x => x.id), ['in-library']);
+  assert.match(held.view().sources.notices[0].says, /Acme SW-48 is already in the library, as acme\/sw-48\. The work can carry on, and the library's device is then used in place of this one\./);
+  for (const [fact, value] of Object.entries(FACTS)) await held.call('set_fact', {fact, value, document: SHEET, page: 3});
+  await held.call('no_figure', {reason: 'none'});
+  assert.equal((await held.call('submit_stage_for_review', {})).result.review, 'open');
+  assert.deepEqual(held.view().review.notices.map(x => x.id), ['in-library'], 'the review says what approving it chooses');
+  assert.equal(held.verdict({approved: true}).ok, true);
+  assert.equal(held.view().stage.id, 'panel', 'the person carried on');
   const modular = await open();
   await modular.call('set_device', {...SET_DEVICE, form: 'modular'});
   assert.deepEqual(modular.view().sources.stops.map(x => x.id), ['modular']);
@@ -211,13 +219,85 @@ test('a verdict reaches the agent: notes send the stage back, an approval closes
   await s.call('set_panel', {...PANEL, width: 438});
   await s.call('submit_stage_for_review', {});
   s.verdict({approved: true});
-  assert.deepEqual(await s.next({timeoutMs: 5}), {type: 'verdict', stage: 'panel', approved: true, next: null});
-  assert.equal(s.view().stage, null, 'every stage is approved');
+  assert.deepEqual(await s.next({timeoutMs: 5}), {type: 'verdict', stage: 'panel', approved: true, next: 'ears'});
+  assert.equal(s.view().stage.id, 'ears', 'the next stage is open');
   assert.deepEqual(s.view().chat.map(c => [c.from, c.text]), [
     ['review', 'Sources stage approved.'],
     ['review', 'Panel stage, not approved: About 2 mm too wide.'],
     ['review', 'Panel stage approved.'],
   ]);
+});
+
+const EARS = {ears: 'separate', positions: [{name: 'flush', at: 0, default: true}], source: 'Install guide p. 12, figure 4'};
+const approve = async s => {
+  assert.equal((await s.call('submit_stage_for_review', {})).result.review, 'open');
+  assert.equal(s.verdict({approved: true}).ok, true);
+  return s.next({timeoutMs: 5});
+};
+
+test('the person reopens an approved stage: the agent is told, and the figure can be moved after its approval', async () => {
+  const s = await open();
+  await sourced(s, {figure: true});
+  await s.call('set_panel', PANEL);
+  await s.call('submit_stage_for_review', {});
+  // at the panel review the person sees the figure lies 2 mm too far right
+  assert.match((await s.call('underlay_shift', {dx: -2})).refused, /belongs to the sources stage, which is approved and protected/);
+  assert.match((await s.call('reopen_stage', {stage: 'sources'})).refused, /no tool named reopen_stage/, 'only the person reopens');
+  assert.deepEqual(s.view().stages.map(x => [x.id, x.state]), [['sources', 'approved'], ['panel', 'review'], ['ears', 'waiting'], ['cutouts', 'waiting']]);
+  assert.match(s.reopen('ears').refused, /The ears stage is not approved, so there is nothing to reopen/);
+  assert.deepEqual(s.reopen('sources'), {ok: true, reopened: 'sources', closed: 'panel', kept: []});
+  assert.deepEqual(await s.next({timeoutMs: 5}), {type: 'reopened', stage: 'sources', closed: 'panel', kept: [],
+    say: 'The person reopened the sources stage, and its tools work again. Ask what to change if they have not said, make the change, then submit the stage for review. '
+      + 'The review of the panel stage was closed: submit that stage again when it is open.'});
+  assert.equal(s.view().chat.at(-1).text, 'Sources stage reopened.');
+  assert.equal(s.view().review, null);
+  assert.equal(s.view().stage.id, 'sources');
+  assert.equal((await s.call('underlay_shift', {dx: -2})).result.placement.x, -12);
+  assert.equal(s.view().underlay.placement.x, -12, 'the page draws the figure where it now lies');
+  assert.deepEqual(s.view().actions.map(a => a.words).slice(-2), ['Reopened by the person', 'underlay_shift: moved -2 mm right, 0 mm down']);
+  assert.deepEqual(await approve(s), {type: 'verdict', stage: 'sources', approved: true, next: 'panel'});
+  assert.match(s.view().files[0].text, /width: 440/, 'the panel was kept');
+});
+
+test('reopening keeps the later stages: their checks run again, and only the one that fails comes back', async () => {
+  const lint = async () => ({problems: lint.problems});
+  lint.problems = [];
+  const store = memory();
+  const s = await open({lint, store});
+  await sourced(s);
+  await s.call('set_panel', PANEL);
+  assert.equal((await approve(s)).next, 'ears');
+  await s.call('set_ears', EARS);
+  assert.equal((await approve(s)).next, 'cutouts');
+  await s.call('add_cutout_row', {prefix: 'p', count: 3, x: 46, y: 12, w: 14.25, h: 10.4, pitch: 14.25});
+  assert.equal((await approve(s)).next, null);
+
+  assert.deepEqual(s.reopen('panel'), {ok: true, reopened: 'panel', closed: null, kept: ['ears', 'cutouts']});
+  assert.match((await s.next({timeoutMs: 5})).say, /The ears and cutouts stages stay approved, and their checks run again when you submit\.$/);
+  await s.call('set_panel', {...PANEL, width: 80});
+  const off = {rule: 'L150', severity: 'error', line: 31, message: 'front: cutout p3 lies outside the face', hint: 'move it'};
+  lint.problems = [off];
+  const submitted = (await s.call('submit_stage_for_review', {})).result;
+  assert.equal(submitted.review, 'open');
+  assert.deepEqual(submitted.later.map(l => [l.stage, l.passed]), [['ears', true], ['cutouts', false]]);
+  assert.match(submitted.say, /The stage review is open\..*If the person approves, the cutouts stage comes back to review, because its checks now fail\./);
+  assert.deepEqual(s.view().review.later.map(l => [l.stage, l.passed]), [['ears', true], ['cutouts', false]], 'the page says so before the person approves');
+
+  assert.deepEqual(s.verdict({approved: true}), {ok: true, approved: true, next: 'cutouts', returned: ['cutouts']});
+  const event = await s.next({timeoutMs: 5});
+  assert.deepEqual({...event, returned: event.returned.map(r => [r.stage, r.failures.map(f => f.message)])},
+    {type: 'verdict', stage: 'panel', approved: true, next: 'cutouts', returned: [['cutouts', ['front: cutout p3 lies outside the face']]]});
+  assert.equal(s.view().chat.at(-1).text, 'Panel stage approved. The cutouts stage comes back to review: its checks now fail.');
+  assert.deepEqual(s.view().stages.map(x => x.state), ['approved', 'approved', 'approved', 'open']);
+  assert.match((await s.call('set_ears', EARS)).refused, /approved and protected/, 'the ears passed, so they stay protected');
+  // a reload returns to the same place: the reopening and what the later stages answered are in the saved record
+  await s.saved();
+  const again = await open({store, host: {}, lint: async () => { throw new Error('a reload asks lint nothing'); }});
+  assert.deepEqual(again.view(), s.view());
+  // the cutouts are open with what they held, and the agent takes the one off the face away
+  lint.problems = [];
+  assert.equal((await s.call('remove_cutouts', {ids: ['p3']})).result.count, 2);
+  assert.deepEqual(await approve(s), {type: 'verdict', stage: 'cutouts', approved: true, next: null});
 });
 
 test('the action list is the open stage\'s calls, each with words and with what it changed', async () => {
@@ -268,6 +348,33 @@ test('the action list of the sources stage says what was named, stated, missing 
   ]);
 });
 
+test('the action list says what the ears and the kits are, and outlines each opening a cutout call added or moved', async () => {
+  const s = await open();
+  await sourced(s);
+  await s.call('set_panel', PANEL);
+  await approve(s);
+  await s.call('set_ears', {...EARS, h: 40, y: 1.8});
+  await s.call('add_kit', {ref: 'cisco/nxk-acc-kit-1ru@1', supply: 'optional'});
+  await s.call('remove_kit', {ref: 'cisco/nxk-acc-kit-1ru@1'});
+  assert.deepEqual(s.view().actions.map(a => [a.words, a.detail, a.change]), [
+    ['set_ears: separate ears, 1 position, shipped flush', 'Install guide p. 12, figure 4\n40 mm high, from 1.8 mm above the bottom', null],
+    ['add_kit: cisco/nxk-acc-kit-1ru@1, optional', '1 kit listed', null],
+    ['remove_kit: cisco/nxk-acc-kit-1ru@1', 'no kit listed', null],
+  ]);
+  await approve(s);
+  await s.call('set_cutout', {id: 'sys', x: 9.5, y: 31.5, w: 3, h: 3, shape: 'circle'});
+  await s.call('add_cutout_row', {prefix: 'p', count: 3, x: 46, y: 12, w: 14.25, h: 10.4, pitch: 14.25});
+  await s.call('move_cutouts', {ids: ['p1', 'p2', 'p3'], dx: 2});
+  await s.call('remove_cutouts', {ids: ['sys']});
+  assert.deepEqual(s.view().actions.map(a => [a.words, a.detail, a.change]), [
+    ['set_cutout: sys, circle, 3 x 3 mm at 9.5, 31.5', '1 opening on the front face', {face: 'front', box: {x: 9.5, y: 31.5, w: 3, h: 3}}],
+    ['add_cutout_row: p1 to p3, 3 openings of 14.25 x 10.4 mm on a 14.25 mm pitch', '4 openings on the front face',
+     {face: 'front', box: {x: 46, y: 12, w: 42.75, h: 10.4}}],
+    ['move_cutouts: p1, p2, p3 moved 2 mm right, 0 mm down', '4 openings on the front face', {face: 'front', box: {x: 48, y: 12, w: 42.75, h: 10.4}}],
+    ['remove_cutouts: sys', '3 openings on the front face', null],
+  ]);
+});
+
 test('work is saved after every step, and a reload returns to the same stage and the same pending review', async () => {
   const store = memory();
   const s = await open({store});
@@ -295,7 +402,7 @@ test('work is saved after every step, and a reload returns to the same stage and
   assert.deepEqual(await again.next({timeoutMs: 5}), {type: 'message', text: 'Fine, submit it.'},
                    'what the agent had not been given yet is still waiting for it');
   assert.equal(again.verdict({approved: true}).ok, true);
-  assert.deepEqual(await again.next({timeoutMs: 5}), {type: 'verdict', stage: 'panel', approved: true, next: null});
+  assert.deepEqual(await again.next({timeoutMs: 5}), {type: 'verdict', stage: 'panel', approved: true, next: 'ears'});
 });
 
 test('a saved work the kit can no longer replay is kept aside, and the page starts empty and says why', async () => {
@@ -396,5 +503,6 @@ test('a connection can tell a new work from the same work whose device was just 
 test('every tool the session can ever offer is listed once, for a connection that declares its tools once', async () => {
   const s = await open();
   const names = s.tools({all: true}).map(t => t.name);
-  assert.deepEqual(names, [...SOURCE_TOOLS.slice(0, -1), 'set_panel', 'submit_stage_for_review']);
+  assert.deepEqual(names, [...SOURCE_TOOLS.slice(0, -1), 'set_panel', 'set_ears', 'add_kit', 'remove_kit',
+    'set_cutout', 'add_cutout_row', 'move_cutouts', 'remove_cutouts', 'submit_stage_for_review']);
 });

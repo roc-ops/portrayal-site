@@ -124,7 +124,8 @@ test('a relay that is listening is given the chat tools and the open stage\'s, a
   assert.deepEqual(relay.dials, [['ws://127.0.0.1:9333', ['webmcp.v1']]]);
   assert.deepEqual(relay.hello, {type: 'hello', ...PAGE});
   assert.deepEqual(relay.names().slice(0, 4), ['wait_for_person', 'say', 'read_stage', 'list_sources']);
-  assert.deepEqual(relay.names().slice(-2), ['set_panel', 'submit_stage_for_review']);
+  assert.deepEqual(relay.names().slice(-2), ['remove_cutouts', 'submit_stage_for_review']);
+  assert.ok(relay.names().includes('set_panel'));
   assert.equal(new Set(relay.names()).size, relay.names().length, 'a tool two stages offer is given once');
   assert.ok(relay.names().includes('underlay_measure'));
   assert.ok(relay.held.every(t => t.description && t.inputSchema?.type === 'object'));
@@ -145,6 +146,22 @@ test('the person types on the page and reads the answer there, and a refusal com
   const refused = await relay.invoke('add_cutout', {x: 1});
   assert.equal(refused.isError, true);
   assert.match(refused.answer.refused, /panel/, 'the refusal names the open stage');
+});
+
+test('a stage the person reopens reaches the desktop AI through its wait, and read_stage gives that stage again', async () => {
+  const {s, relay, up} = await connected();
+  await sourced(s);
+  up();
+  await relay.invoke('set_panel', PANEL);
+  assert.equal(s.reopen('sources').ok, true);
+  const told = (await relay.invoke('wait_for_person')).answer;
+  assert.equal(told.type, 'reopened');
+  assert.equal(told.stage, 'sources');
+  assert.match(told.say, /The person reopened the sources stage, and its tools work again/);
+  assert.equal((await relay.invoke('read_stage')).answer.stage.id, 'sources');
+  // a tool of the reopened stage works again, and the panel waits its turn
+  assert.equal((await relay.invoke('set_gap', {fact: 'weight', note: 'no document states it'})).isError, false);
+  assert.match((await relay.invoke('set_panel', PANEL)).answer.refused, /not open yet\. It opens once the sources stage is approved/);
 });
 
 test('the work opens on the sources stage with no device: read_stage gives that stage, and the AI names the device by a tool', async () => {

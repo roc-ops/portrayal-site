@@ -24,7 +24,8 @@
 //                         the next thing from the person, or null when the
 //                         time runs out: {type: 'message', text}, or
 //                         {type: 'verdict', stage, approved: true, next} or
-//                         {type: 'verdict', stage, approved: false, notes}
+//                         {type: 'verdict', stage, approved: false, notes}, or
+//                         {type: 'reopened', stage, closed, kept, say}
 //   s.say(text)           the agent's words, onto the page's chat
 //   s.note(text)          the connection's own words onto the chat, not the
 //                         agent's: a provider error, in plain words
@@ -39,12 +40,14 @@
 //
 // FOR THE PAGE
 //   s.on(fn)              fn(view) after every change; returns the unsubscribe
-//   s.view()              {notice, work, device, stage, review, actions, files,
+//   s.view()              {notice, work, device, stage, stages, review, actions, files,
 //                         sources, underlay, told, chat}. `work` is a number
 //                         that changes only when the person starts over: a
 //                         connection keeps one conversation per work. `device`
 //                         is not that: it goes from null to a name in the
-//                         middle of a work, and may be corrected. `review` is the kit's
+//                         middle of a work, and may be corrected. `stages` is
+//                         every stage in order, {id, title, state: 'approved'
+//                         | 'open' | 'review' | 'waiting'}. `review` is the kit's
 //                         open stage review or null, and is the only thing the
 //                         page shows a review from. `sources` is the kit's
 //                         build.sources(): the facts, the gaps, the figure, the
@@ -56,6 +59,14 @@
 //   s.verdict({approved: true}) or s.verdict({notes})
 //                         the person's answer to the open review; the kit's
 //                         answer comes back, and the agent is given the verdict
+//   s.reopen(stage)       the person opens an approved stage again; the kit's
+//                         answer comes back, and the agent is given
+//                         {type: 'reopened', stage, closed, kept, say}. The
+//                         stages after it stay approved. When the reopened
+//                         stage is submitted their checks run again
+//                         (view().review.later), and an approval sends back
+//                         only the failing ones: the agent's verdict event
+//                         then has `returned: [{stage, failures}]`.
 //   s.tell('provider')    the person has read that the pages their AI reads
 //                         are sent to their model provider
 //   await s.startOver()   a new work, on the first stage
@@ -194,18 +205,50 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
         ? 'The stage review is open. The person answers it on the page: wait for their verdict.'
         : 'The checks still fail and the attempts are used up, so the stage review is open with the failures listed. '
           + 'The person says what to do next: wait for their verdict.';
+      // a reopened stage: what the approved stages after it answered when checked again
+      if (r.review.later) {
+        result.later = r.review.later;
+        const back = r.review.later.filter(l => !l.passed).map(l => l.stage);
+        if (back.length) {
+          result.say += ` If the person approves, the ${back.join(' and ')} ${back.length > 1 ? 'stages come' : 'stage comes'} back to review, `
+            + `because ${back.length > 1 ? 'their' : 'its'} checks now fail.`;
+        }
+      }
     }
     return {ok: true, result};
   }
 
   function verdict(answer) {
+    const later = build.review()?.later ?? [];
     const r = build.verdict(answer);
     if (!r.ok) return r;
     const stage = r.approved ? build.record().actions.at(-1).stage : r.stage;
     const name = `${capitalise(stage)} stage`;
-    chat.push({from: 'review', text: r.approved ? `${name} approved.` : `${name}, not approved: ${r.notes}`});
-    deliver(r.approved ? {type: 'verdict', stage, approved: true, next: r.next}
+    // the later stages an approval sent back, each with the failures the agent is to fix
+    const returned = (r.returned ?? []).map(id => ({stage: id, failures: later.find(l => l.stage === id).failures}));
+    const back = !returned.length ? '' : ` The ${r.returned.join(' and ')} ${returned.length > 1 ? 'stages come' : 'stage comes'} back to review: `
+      + `${returned.length > 1 ? 'their' : 'its'} checks now fail.`;
+    chat.push({from: 'review', text: r.approved ? `${name} approved.${back}` : `${name}, not approved: ${r.notes}`});
+    deliver(r.approved ? {type: 'verdict', stage, approved: true, next: r.next, ...(returned.length ? {returned} : {})}
       : {type: 'verdict', stage, approved: false, notes: r.notes});
+    changed();
+    return r;
+  }
+
+  // THE PERSON REOPENS AN APPROVED STAGE (Portrayal #1994). It is theirs to do,
+  // as a verdict is: no tool does it. The agent is told through next, like a
+  // verdict, and the stages after the reopened one stay approved.
+  function reopen(stage) {
+    if (held) return {ok: false, refused: HELD};
+    const r = build.reopen(stage);
+    if (!r.ok) return r;
+    chat.push({from: 'review', text: `${capitalise(r.reopened)} stage reopened.`});
+    deliver({type: 'reopened', stage: r.reopened, closed: r.closed, kept: r.kept,
+      say: `The person reopened the ${r.reopened} stage, and its tools work again. Ask what to change if they have not said, `
+        + 'make the change, then submit the stage for review.'
+        + (r.closed ? ` The review of the ${r.closed} stage was closed: submit that stage again when it is open.` : '')
+        + (r.kept.length ? ` The ${r.kept.join(' and ')} ${r.kept.length > 1 ? 'stages stay' : 'stage stays'} approved, and `
+          + `${r.kept.length > 1 ? 'their' : 'its'} checks run again when you submit.` : '')});
     changed();
     return r;
   }
@@ -251,6 +294,7 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
       work,
       device: build.record().device,
       stage: build.stage(),
+      stages: build.stages(),
       review: build.review(),
       actions: listed(),
       files: build.files(),
@@ -301,6 +345,7 @@ export async function createSession({stages, lint, lintOptions, store, host = {}
       changed();
     },
     verdict,
+    reopen,
     tell(what) {
       if (!Object.hasOwn(told, what)) throw new TypeError(`there is nothing named ${what} to tell the person`);
       told[what] = true;

@@ -137,7 +137,7 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
     const earlier = view.chat.slice();
     // the event being handed over now is the chat's last line; it is not "earlier"
     if (event.type === 'message' && earlier.at(-1)?.from === 'person' && earlier.at(-1).text === event.text) earlier.pop();
-    if (event.type === 'verdict' && earlier.at(-1)?.from === 'review') earlier.pop();
+    if ((event.type === 'verdict' || event.type === 'reopened') && earlier.at(-1)?.from === 'review') earlier.pop();
     if (earlier.length || view.files.length) {
       lines.push('This work was already under way when you joined: you have no memory of it, so read how it stands.');
       for (const f of view.files) lines.push(`<file path="${f.path}">\n${f.text}\n</file>`);
@@ -156,8 +156,13 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
 
   function eventWords(event, view) {
     if (event.type === 'message') return event.text;
+    // the person reopened an approved stage: the session's own sentence says what follows
+    if (event.type === 'reopened') return `[From the page] ${event.say}`;
     if (!event.approved) return `[From the page] The person did not approve the ${event.stage} stage, and it is open again. Their notes: ${event.notes}`;
-    return `[From the page] The person approved the ${event.stage} stage. `
+    // a later stage an approval sent back, with the failures to fix
+    const back = (event.returned ?? []).map(r => `The ${r.stage} stage came back to review, because its checks now fail: `
+      + `${r.failures.map(f => `${f.rule ?? f.check}: ${f.message}`).join(' ')} `).join('');
+    return `[From the page] The person approved the ${event.stage} stage. ${back}`
       + (view.stage ? `The next stage is "${view.stage.title}".` : 'Every stage this page has is now approved: there is nothing more to build here yet. Tell the person so, briefly.');
   }
 
