@@ -64,7 +64,48 @@ const CALLS = {
     detail: openings(r), change: {face: r.face, box: r.box}}),
   move_cutouts: (a, r) => ({words: `${r.ids.join(', ')} moved ${a.dx ?? 0} mm right, ${a.dy ?? 0} mm down`, detail: openings(r), change: {face: r.face, box: r.box}}),
   remove_cutouts: (a, r) => ({words: r.ids.join(', '), detail: openings(r), change: null}),
+  no_cutouts: (a, r) => ({words: 'the front face has no opening', detail: r.reason ?? '', change: null}),
+
+  set_legend(a, r) {
+    const l = r.legend;
+    return {words: `${l.id}, ${JSON.stringify(l.text)}, for ${owned(l.for)}`, detail: printing(r), change: outlined(r)};
+  },
+  add_legend_row: (a, r) => ({
+    words: `${span(r.ids)}, ${plural(r.ids.length, 'legend')} for ${span(r.ids.map(id => `${a.owner}${id.slice(a.prefix.length)}`))}`,
+    detail: printing(r), change: outlined(r)}),
+  set_mark: (a, r) => ({words: `${r.mark.id}, a line or symbol for ${owned(r.mark.for)}`, detail: printing(r), change: null}),
+  move_legends: (a, r) => ({words: `${r.ids.join(', ')} moved ${a.dx ?? 0} mm right, ${a.dy ?? 0} mm down`, detail: printing(r), change: outlined(r)}),
+  remove_legends: (a, r) => ({words: r.ids.join(', '), detail: printing(r), change: null}),
+
+  check_parts(a, r) {
+    const groups = [['in-library', 'in the library'], ['new-vendor-component', 'new vendor component'], ['shared-candidate', 'shared candidate'], ['unsure', 'unsure']];
+    const counted = groups.filter(([id]) => r.counts?.[id]).map(([id, words]) => `${r.counts[id]} ${words}${r.counts[id] > 1 && id !== 'in-library' && id !== 'unsure' ? 's' : ''}`);
+    return {
+      words: `${plural(r.lines.length, 'line')}${counted.length ? `: ${counted.join(', ')}` : ''}`,
+      detail: (r.sharedCandidates ?? []).map(c => `Shared candidate ${c.ref}, in place of ${c.for} (${marks(r, c.ref)})`).join('\n'),
+      change: null,
+    };
+  },
+  add_candidate: (a, r) => ({words: `${r.ref}, in place of ${r.for}`, detail: r.marks.join(', '), change: null}),
+  set_group(a, r) {
+    const g = r.group;
+    return {words: `${g.id}, ${g.term}, ${g.role}, numbered from ${g['index-origin']}`, detail: g.description ?? '', change: null};
+  },
+  place_component(a, r) {
+    const c = r.component;
+    return {words: `${c.id}, ${c.ref} at ${c.at[0]}, ${c.at[1]}`, detail: placed(r), change: outlined(r)};
+  },
+  fill_cutouts: (a, r) => ({words: `${r.ref} in ${span(r.ids, ' and ')}`, detail: placed(r), change: outlined(r)}),
+  move_components: (a, r) => ({words: `${r.ids.join(', ')} moved ${a.dx ?? 0} mm right, ${a.dy ?? 0} mm down`, detail: placed(r), change: outlined(r)}),
+  remove_components: (a, r) => ({words: r.ids.join(', '), detail: placed(r), change: null}),
 };
+const owned = v => (Array.isArray(v) ? v : [v]).map(o => (o === 'chassis' ? 'the whole unit' : o)).join(' and ');
+// a run of ids, first to last; two are joined as they are
+const span = (ids, two = ' to ') => (ids.length > 2 ? `${ids[0]} to ${ids.at(-1)}` : ids.join(two));
+const outlined = r => (r.box ? {face: r.face, box: r.box} : null);
+const printing = r => `${plural(r.count, 'legend')}${r.count === 1 ? ' or mark' : ' and marks'} on the ${r.face} face`;
+const placed = r => `${plural(r.count, 'part')} on the ${r.face} face`;
+const marks = (r, ref) => r.lines.find(l => l.ref === ref)?.marks.join(', ') ?? 'shared candidate';
 const kits = r => (r.kits.length ? `${plural(r.kits.length, 'kit')} listed` : 'no kit listed');
 const openings = r => `${plural(r.count, 'opening')} on the ${r.face} face`;
 

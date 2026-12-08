@@ -115,6 +115,30 @@ test('a typed message goes to the provider with the key, the stage\'s instructio
   assert.deepEqual(JSON.parse(result.content), {ok: true, result: {chassis: {width: 440, height: 43.6, depth: 300, ru: 1, mount: 'rack'}, front: {w: 440, h: 43.6}}});
 });
 
+test('what the person pointed at reaches the model with their message, named as the tools made it', async t => {
+  const {session, connection, requests, chat} = await open([{content: [text('I will move the panel\'s opening.')]}, {content: [text('Yes?')]}]);
+  t.after(() => connection.stop());
+  // the stand-in agent carries the work to the cutouts, so there is an opening to click
+  await session.call('set_panel', PANEL);
+  await session.call('submit_stage_for_review', {});
+  session.verdict({approved: true});
+  await session.call('set_ears', {ears: 'separate', source: 'Install guide p. 12'});
+  await session.call('submit_stage_for_review', {});
+  session.verdict({approved: true});
+  while (await session.next({timeoutMs: 1})) { /* the stand-in agent takes the two verdicts */ }
+  await session.call('add_cutout_row', {prefix: 'p', count: 2, x: 46, y: 12, w: 14.5, h: 10, pitch: 16});
+  connection.connect(KEY);
+  session.point('cutout', 'p2');
+  session.person('this one is 2 mm too far right');
+  await until('the model answered', () => chat().at(-1)?.[0] === 'agent');
+  const said = requests[0].body.messages.at(-1).content.map(c => c.text).join('\n');
+  assert.match(said, /this one is 2 mm too far right\n\[From the page\] The person is pointing at the opening p2, 14\.5 x 10 mm at 62, 12\./);
+  // a message with nothing pointed at is the person's words and nothing more
+  session.person('hello');
+  await until('the model answered again', () => requests.length === 2);
+  assert.deepEqual(requests[1].body.messages.at(-1).content.map(c => c.text), ['hello']);
+});
+
 test('a reopened stage reaches the model in the page\'s words with that stage\'s instructions, and so does a stage sent back to review', async t => {
   const problems = [];
   const session = await createSession({stages: STAGES, lint: async () => ({problems}), store: memory(), host: host()});

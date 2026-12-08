@@ -943,6 +943,24 @@
      }
     },
     {
+     "name": "no_cutouts",
+     "description": "Say that the front face has no opening in its metal at all, and why: a blank bezel, a face whose ports are all on the rear. It is refused while the face has an opening, and adding one takes it back.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "reason"
+      ],
+      "properties": {
+       "reason": {
+        "type": "string",
+        "minLength": 1,
+        "description": "What shows the face is blank: the document, the page and the figure."
+       }
+      }
+     }
+    },
+    {
      "name": "underlay_measure",
      "description": "Measure between two points of the figure, in millimetres. Positions and sizes come from this answer and never from an estimate off the picture.",
      "inputSchema": {
@@ -984,6 +1002,13 @@
      ]
     },
     {
+     "id": "cutouts-stated",
+     "says": "The face has its openings, or says with a reason that it has none.",
+     "cutouts": [
+      "stated"
+     ]
+    },
+    {
      "id": "cutouts-apart",
      "says": "No two openings overlap.",
      "lint": [
@@ -1008,6 +1033,669 @@
      {
       "id": "cutouts-count",
       "says": "How many openings there are, and each one's name, place and size."
+     }
+    ]
+   }
+  },
+  {
+   "id": "silkscreen",
+   "title": "The silkscreen",
+   "produces": "Everything printed on the metal of the front face: each legend and each printed line or symbol, at its measured place, saying which opening it belongs to.",
+   "output": [
+    "views.front.silkscreen"
+   ],
+   "guide": "Stage 3: the silkscreen",
+   "instructions": "Everything printed on the panel goes in `silkscreen[]`, and each mark says what\nit belongs to.\n\n```yaml\nsilkscreen:\n- {at: [53.1, 30.0], text: '1',   for: port-1}\n- {at: [90.0,  8.0], text: 'PSU 1', for: psu-1}\n- {id: branch-1-leader, path: 'M 169 10.4 H 199.9 V 46.6 H 195.7', for: [breaker-1, branch-1]}\n```\n\n- `for:` names the placement or bay the mark annotates. A legend with no owner\n  (the model name, a warning) omits it. A mark that joins two things, such as a\n  leader line between a breaker and its terminal, lists both.\n- Legends that sit under where a module will go are invisible on the real\n  device, and the renderer paints them under too. If your label vanishes when\n  the component is placed, the label is in the wrong place.\n- Text printed on a module's own faceplate is not chassis silkscreen. It\n  belongs in that component's skin, inside `<g id=\"silkscreen\">`.\n- Use `text:` for words and `path:` for lines and symbols. Exactly one.\n- **Printing that runs sideways is drawn rotated** (decided 2026-10-18). See\n  \"Rotated printing\" below for the one form to write.\n- **Label what the panel labels.** Every port, lamp and button that carries a\n  printed legend on the hardware gets one here. Missing labels are the single\n  most repeated review finding: a face that renders correctly and says nothing\n  passes every gate, because lint can check a mark that exists and cannot ask\n  for one that does not.\n- **Anchor a mark to the centre of what it names**, not a corner of it. L14\n  checks that a `for:` target is nearby; nothing checks alignment.\n- **One gap per lamp block.** Measure the lamp-to-label distance once from the\n  photograph and reuse it for every lamp in that block.\n\n### Rotated printing\n\nA legend is turned when the space for it is narrower than the word is long: a\n6.4 mm gap between two jacks on a 14.5 mm plate, a fan tray's edge. About 290\ncomponent skins already do this, so the form below is what the library does,\nnot a new rule. One `<text>` carries the turn; the glyphs are not converted to\npaths.\n\n```svg\n<g id=\"silkscreen\">\n  <text x=\"22.82\" y=\"7.25\" transform=\"rotate(-90 22.82 7.25)\" text-anchor=\"middle\"\n        font-family=\"sans-serif\" font-size=\"3.1\" font-weight=\"bold\" fill=\"#333333\">10Gb</text>\n</g>\n```\n\n- **Direction.** SVG turns clockwise on screen. `rotate(90 ...)` reads top to\n  bottom (2,104 uses in the skins); bottom to top is `-90` (262 uses) or `270`\n  (19 uses, all Juniper skins, e.g. `juniper/scb-mx/v3`). They draw the same\n  thing. **Write `-90` for new work.** It is the only bottom-to-top spelling\n  a device's own silkscreen marks use (`rotate: -90`, e.g.\n  `celestica/ds2000`), the placement checks in lint name it (`90, 270, -90`),\n  and the renderer emits it as given. Lint's `_svg_rot` accepts any\n  `rotate(` form, so it holds nobody to a spelling and no existing skin was\n  changed; a rotation of 270 is not a defect.\n- **Pivot.** The text's own `x y`, written twice: `x=\"22.82\" y=\"7.25\"\n  transform=\"rotate(-90 22.82 7.25)\"`. Two skins pivot elsewhere\n  (`commscope/cc3008`, `eaton/g4-outlet-labels`); do not copy them. With\n  `text-anchor=\"middle\"` (the usual choice) `y` is the middle of the word along\n  the plate and `x` is the BASELINE. At `-90` the capitals rise to the left of\n  the baseline, so the ink centres about `x - cap-height / 2`: to centre a\n  label at card x 21.7 with 3.1 mm type, put `x` about 1.1 mm to its right.\n  Measure the ink, then add the half capital back.\n- **Font.** `font-family=\"sans-serif\"`, the size from the reference: a\n  capital's height in a vector master is the extent across the turned glyphs\n  (2.25 mm there, so 3.1 mm type at about 0.72 em). `fill` is the reference's\n  glyph colour. Add `font-weight=\"bold\"` when the reference's\n  strokes are visibly heavy, as Dell's lettering is; otherwise leave it off.\n- **Where it sits.** Inside `<g id=\"silkscreen\">` (lint L38; Juniper names it\n  `<g id=\"...-silkscreen\">`, which the sweep also takes). Lint's box for a\n  rotated text is the upright box turned about the pivot (L50), and it\n  estimates 0.6 em a letter, so allow it a little extra room.\n- **Contract.** The contract does not record skin printing as `elements:`. A\n  rotated label is a skin node and nothing else: no box, rotated or upright,\n  appears in the contract. If a number on the label is data (the PSU's\n  `watts`), the contract holds the attr and the text carries `data-from`.\n  Say where the position was measured in `provenance`, in the key that\n  explains the printing.\n\n**Gate 3.** Render with silkscreen, compare to the reference. Every legend is\npresent, spelled as printed, next to its cutout. L14 tests each `for:` against\nthe parts placed on the face, so it can pass only once stage 4 has placed\nthem: make it pass there, before Gate 4.",
+   "tools": [
+    {
+     "name": "set_legend",
+     "description": "Print one legend on the front face, in millimetres from the face's top-left corner. `x` and `y` are where the text is anchored: the baseline, at the start, middle or end of the words. Calling it again with the same id replaces that legend.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "id",
+       "text",
+       "x",
+       "y",
+       "for"
+      ],
+      "properties": {
+       "id": {
+        "type": "string",
+        "minLength": 1,
+        "description": "A name for the legend: lower-case letters, digits and hyphens."
+       },
+       "text": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The words",
+        "spelled as the panel prints them.": null
+       },
+       "x": {
+        "type": "number",
+        "description": "The anchor point",
+        "in mm from the left of the face.": null
+       },
+       "y": {
+        "type": "number",
+        "description": "The baseline",
+        "in mm from the top of the face.": null
+       },
+       "for": {
+        "description": "The id of the opening the legend labels, or a list of ids for a legend that labels several. `chassis` for printing about the whole unit, such as the model name."
+       },
+       "size": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "The type size in mm. Left out, the renderer uses its own."
+       },
+       "anchor": {
+        "type": "string",
+        "enum": [
+         "start",
+         "middle",
+         "end"
+        ],
+        "description": "Which point of the words sits at `x`. Left out, it is `middle`."
+       },
+       "rotate": {
+        "type": "number",
+        "description": "Degrees clockwise about the anchor, for printing that runs sideways: 90 reads top to bottom, -90 bottom to top."
+       },
+       "color": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The colour of the ink, only when it is not the usual white."
+       }
+      }
+     }
+    },
+    {
+     "name": "add_legend_row",
+     "description": "Print a row of numbers on one pitch, left to right: the port numbers under a block of ports. Each legend is named with the prefix and its number, prints that number, and labels the opening named with the owner prefix and the same number.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "prefix",
+       "owner",
+       "count",
+       "x",
+       "y",
+       "pitch"
+      ],
+      "properties": {
+       "prefix": {
+        "type": "string",
+        "minLength": 1,
+        "description": "What the legends are named after: `n` gives n1, n2, n3."
+       },
+       "owner": {
+        "type": "string",
+        "minLength": 1,
+        "description": "What the openings they label are named after: `p` labels p1, p2, p3."
+       },
+       "first": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "The first number. Left out, it is 1."
+       },
+       "count": {
+        "type": "integer",
+        "minimum": 1,
+        "description": "How many legends the row has."
+       },
+       "x": {
+        "type": "number",
+        "description": "The anchor point of the first legend",
+        "in mm from the left of the face.": null
+       },
+       "y": {
+        "type": "number",
+        "description": "The baseline of the row",
+        "in mm from the top of the face.": null
+       },
+       "pitch": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "From one anchor point to the next, in mm."
+       },
+       "size": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "The type size in mm."
+       },
+       "anchor": {
+        "type": "string",
+        "enum": [
+         "start",
+         "middle",
+         "end"
+        ],
+        "description": "Left out, it is `middle`: a number centred on its port."
+       }
+      }
+     }
+    },
+    {
+     "name": "set_mark",
+     "description": "Print a line or a symbol on the front face: a leader between two things, a bracket round a block, an arrow. Calling it again with the same id replaces that mark.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "id",
+       "path",
+       "x",
+       "y",
+       "for"
+      ],
+      "properties": {
+       "id": {
+        "type": "string",
+        "minLength": 1,
+        "description": "A name for the mark: lower-case letters, digits and hyphens."
+       },
+       "path": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The line as SVG path data, in mm from the point `x`, `y`: `M 0 0 H 15` is a line 15 mm to the right of it."
+       },
+       "x": {
+        "type": "number",
+        "description": "The point the path is drawn from, in mm from the left of the face."
+       },
+       "y": {
+        "type": "number",
+        "description": "The point the path is drawn from, in mm from the top of the face."
+       },
+       "for": {
+        "description": "The id of the opening the mark belongs to, a list of ids for a mark that joins several, or `chassis`."
+       },
+       "filled": {
+        "type": "boolean",
+        "description": "True for a solid shape. Left out, the path is drawn as a line."
+       },
+       "width": {
+        "type": "number",
+        "exclusiveMinimum": 0,
+        "description": "The width of the line in mm."
+       }
+      }
+     }
+    },
+    {
+     "name": "move_legends",
+     "description": "Move the named legends and marks together by millimetres, right and down. Use it when the person says a row of printing is a little off.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "ids"
+      ],
+      "properties": {
+       "ids": {
+        "type": "array",
+        "description": "The ids of the legends and marks to move."
+       },
+       "dx": {
+        "type": "number",
+        "description": "Millimetres to the right. A negative number moves them left."
+       },
+       "dy": {
+        "type": "number",
+        "description": "Millimetres down. A negative number moves them up."
+       }
+      }
+     }
+    },
+    {
+     "name": "remove_legends",
+     "description": "Take the named legends and marks off the face.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "ids"
+      ],
+      "properties": {
+       "ids": {
+        "type": "array",
+        "description": "The ids of the legends and marks to remove."
+       }
+      }
+     }
+    },
+    {
+     "name": "underlay_measure",
+     "description": "Measure between two points of the figure, in millimetres. Positions and sizes come from this answer and never from an estimate off the picture.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "a",
+       "b"
+      ],
+      "properties": {
+       "a": {
+        "type": "object",
+        "description": "A point {x, y} in figure pixels."
+       },
+       "b": {
+        "type": "object",
+        "description": "A point {x, y} in figure pixels."
+       }
+      }
+     }
+    },
+    {
+     "name": "underlay_status",
+     "description": "How far the figure can be trusted: its scale, its proof, the orthographic verdict, whether it may be measured and where it lies.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+     }
+    }
+   ],
+   "checks": [
+    {
+     "id": "silkscreen-file",
+     "says": "The file parses, fits the schema, and every name in it is well formed.",
+     "lint": [
+      "L0",
+      "L1",
+      "L2"
+     ]
+    },
+    {
+     "id": "silkscreen-owned",
+     "says": "Every legend and mark says which opening of this face it belongs to, or that it is about the whole unit.",
+     "legends": [
+      "owned"
+     ]
+    },
+    {
+     "id": "silkscreen-on-metal",
+     "says": "Nothing is printed inside an opening, where there is no metal to print on.",
+     "lint": [
+      "L39"
+     ],
+     "severity": "error"
+    },
+    {
+     "id": "silkscreen-says-what-for",
+     "says": "A mark says what it annotates.",
+     "lint": [
+      "L42"
+     ]
+    }
+   ],
+   "review": {
+    "shows": [
+     {
+      "id": "legends-over-underlay",
+      "says": "The front face with its printing, over the source underlay."
+     },
+     {
+      "id": "legends-list",
+      "says": "Each legend and mark, what it prints, where, and what it belongs to."
+     }
+    ]
+   }
+  },
+  {
+   "id": "components",
+   "title": "The components",
+   "produces": "The part that goes in each opening of the front face, taken from the library through the parts check, each in its group and numbered, with a shared candidate built for any shared part the library lacks.",
+   "output": [
+    "groups",
+    "views.front.components"
+   ],
+   "guide": "Stage 4: the components",
+   "instructions": "Now populate. Reuse before building.\n\n**Every port on a device must be usable: anything that takes a cable, cord,\nplug, lug or pluggable is modelled as a connector part, and the library holds\nsomething that plugs into it. The change that adds a connector adds its mate.\nIf no mate can exist, the connector says why in a sentence.** The worked\nexample and the three ways to meet it are under\n[Every port is usable](#every-port-is-usable), after the placements below;\nGate 4b checks it.\n\n1. **Search `library/components/` first.** `std/` and `common/` hold cages,\n   jacks, lamps, PSUs and fans that conform to registry standards. A port is\n   `std/sfp@1`, not a new rectangle. The\n   [components README](../library/components/README.md) says which namespace a\n   new part goes in and how it is named.\n2. **Build a new component only when nothing fits and you have a source for\n   its dimensions.** A new component with `estimated` size is a last resort and\n   must say so. Reuse applies inside a component too: a module's faceplate\n   carries standard hardware, an inlet, a jack, a lamp, and the component\n   composes those through `parts:` rather than redrawing them. A PSU here once\n   got a hand-drawn \"IEC C13\" that was not one; `std/c14-inlet` as a `parts:`\n   entry was both correct and shorter.\n3. **Bays are for things that seat into an opening; everything else is a\n   placement.** If the guide has a replacement procedure for it, it is a part,\n   not decoration, but that does not make it a bay. Ask how it is held on: it\n   slides into an opening (PSU, fan, line card), so a `bay` with `accepts:`,\n   whose dark opening shows when it is out; or it bolts onto the outside (an\n   air filter, a cable manager, a bezel), so a `placement`, painting over the\n   panel. Getting this wrong is visible: a non-rectangular part in a bay leaves\n   the bay's opening showing around it.\n4. **An indicator declares what it belongs to**: `{id: led-p1, ref:\n   std/led-arrow@1, for: port-1, group: sfp28-leds}`. Never rely on naming.\n\n   **A light whose colour the user chooses** (per port, VLAN or speed, from a\n   controller) is marked `programmable: true` on the lamps' group, or on one\n   placement, which wins over its group's and may say `false`. Put the maker's\n   own name for the feature, for example Ubiquiti's Etherlighting, in\n   `programmable-note`, as text only: the mark says the colour is the user's,\n   not which colours there are, and a figure is never put in the note. The build\n   draws a neutral ring round the port the lamp's `for` names, and the device\n   index and the DCIM export say the device's ports light up, so nothing else is\n   stated at device level. Use it only where the maker's documents say the\n   colour is user-set, and draw the ring only if the maker's figure shows a\n   light around or beside the port: the mark on a lamp the figure does not show\n   is a claim the figure does not support.\n5. **Every placement and bay carries `group:` and `rel-pos:`**, and every group\n   is declared under top-level `groups:` with its `term` (the vendor's word:\n   Port, Slot, Bay), its `role` and `index-origin`. That is what gives the tree,\n   the exporter and any DCIM their numbering.\n\n   `role:` is the one thing the drawing cannot work out for itself. A PSU bay,\n   a fan bay and a line-card bay are all the same hole with a module in it, so\n   nothing reading the compiled SVG can tell which is why the box exists and\n   which two keep it alive. `traffic` is the work the box is bought to do;\n   `fabric` is the cell or chassis interconnect of a distributed chassis (the\n   ports only; a fabric card is still `service`);\n   `management` is how you reach and discipline it (OOB, console, craft,\n   timing); `service` is what keeps it running (PSUs, fans, filters);\n   `indicator` is what you read; `furniture` is what you neither connect to nor\n   read; `stack-control` is the control and sync links between the units of a\n   stack, never user traffic (the stack's data ports stay `traffic`).\n   A group's `role` is the one thing a consumer may rely on; the group's name\n   promises nothing. L37 warns at `modelled` and fails at `verified`.\n\n   Declare a group when you populate it, not before. One group per port\n   family, named for the family: `sfp28`, `qsfp28`, `qsfpdd-400g`, with the\n   speed appended where the media token alone does not fix it. Where one\n   family serves two roles on the same face, the role follows the speed:\n   `qsfpdd-400g-service` and `qsfpdd-400g-fabric`. Fabric port groups take the\n   suffix on every distributed-chassis box, even where nothing else on the face\n   shares the family, so the name reads the same wherever it appears. The block then\n   declares `attrs: {media, speed}` once (L22 checks that promise against the\n   members). A speed is the highest native rate the port runs at, spelled from\n   the closed set in `spec/schemas/speeds.yaml` (L110): a 10/100/1000 jack is\n   `1g`, not `1000base-t`. A USB port's generation is `usb: '3.0'`, not a speed.\n   Not `sfp-ports`, which names only the cage; not `row-top`, which\n   names only where it sits. If a block spans media because the vendor treats\n   it as one thing, a management cluster, a timing block, say so in `mixed:`\n   and name the job they do together (L23).\n   ESD jacks go in a group named `esd` (term `Point`, role `furniture`), not in\n   `grounding`: a wrist-strap point is not where the chassis is earthed, and\n   sharing a group with the studs gives two unlike things one numbering (L144).\n\n   **A card's ports take the card's groups.** A port on a module seated in a\n   bay (a routing engine's console, a line card's QSFP28) is not a device\n   placement, so the device's `groups:` cannot reach it. The component\n   declares its own `groups:` in the same shape (term, role, index-origin,\n   mixed, attrs, description) and each port part joins one with `group:`.\n   Group names are local to the component, and a device never overrides a\n   card's groups: the device bay keeps its own group (`re-slots`, role\n   `service`) and the card's ports keep theirs (`mgmt`, role `management`).\n   Wherever the card is drawn, at any depth, each grouped part carries what a\n   device placement in that group carries (`data-group`, `data-group-role`,\n   the group's attrs and description), with the part's own attrs winning, and\n   a cage in the group offers its seated optic the same attrs. L17, L22, L23\n   and L37 read component groups too, as warnings for now; once a component\n   declares any group, every port part on it should join one.\n6. **`rotate:` pivots a placement on its own pre-rotation centre**, so after\n   turning a part recompute `at`; the landed box is not where the unrotated one\n   sat. Look at the render. L39 compares the landed box with the hole; for a\n   part that composes its opening (a cage bezel around a `std/` core), it\n   compares that opening, not the part's whole footprint.\n7a. **Ports on an angled surface sit `on` a facet.** Some faceplates carry\n    their connectors on a housing or sawtooth angled off the panel. Declare\n    the surface once, as a relief feature with `facet: {deg, facing}`, and\n    declare its node in `elements` at its front-view footprint. Then give\n    each part on it `on: <node>`. Keep measuring `at` in front-view\n    millimetres. The part keeps its registry size, and the renderer\n    foreshortens it and builds it along the slope in 3D. Do not declare `out`\n    or a profile on the facet; it is derived (L117). An angle read off a 3D\n    figure is `estimated`. A sawtooth is two facets per tooth: the face the\n    port sits on and the return that closes the tooth back to the panel,\n    each its own node. A port's depth runs back along the slope, so without\n    the return, or at the wrong angle, the cage comes out of the tooth in\n    3D; that is a geometry error to fix, not something to hide. A surface set\n    into the plate, such as teeth behind a window or in a recess, is a sunk\n    facet: give it a negative `lift` (its root that far below the plate) and\n    declare the recess around it as a `pocket` at least that deep (L117).\n    When the windows are cut through a thin plate, write the pocket as\n    `{depth, wall}` with the plate's thickness as `wall` and fit the pocket to\n    the drawn windows: a cage near a window's end may then run back under the\n    plate's edge below the wall, and L117 refuses one that leaves the box above\n    it.\n7. **Cable management that is part of the product is declared, and drawn\n   where it is a part**: a lacer panel and its rings, a tray, a slack spool, a\n   bend-radius bracket. A ring declares where cables pass (`guide:` on its\n   contract, with its opening's `depth`, `sill` and `aperture.at`), a floor\n   declares where they lie (`tray:` on the part's contract, or `trays:` on\n   the view), and the tie slots cut in a plate are drawn as the plate they\n   are cut in and declared as the tray's `ties`. **Accessories added in the\n   field are not drawn**: loose ties, hook-and-loop straps, cord-retainer\n   bails. They are not panel facts. Note them in provenance instead.\n   (docs/cable-lay-design.md section 6.)\n8. **A row of indicators and buttons sharing one baseline on the real device is\n   modelled on one centreline.** A schematic's few-millimetre scatter is\n   noise. Record the deviation if you align them, and the drawing's scatter if\n   you do not; on some devices the stagger is real.\n9. **Every bay gets a `default:`, or it renders as a hole.** A chassis whose\n   bays name no occupant draws as an empty frame: nothing in it is clickable\n   or addressable, and the 3D viewer finds nothing to extrude. One chassis\n   family sat like that across 121 bays, while 104 components existed and were\n   never seated. Seat a cover where the vendor makes one and the real part\n   where it does not; an empty slot in a shipped router has a blank filler in\n   it, and power, fabric and fan bays are never empty in a working chassis. If\n   the vendor requires a filler and no component exists for it, that is a\n   missing component, not a missing decision: leave the default off and record\n   the sentence that says the filler is required.\n\n   **An opening for a module the library does not hold states its class.** A\n   chassis with an optional module window, a socket or an I/O bay has a fact\n   to state even with nothing to seat: what kind of module the opening takes.\n   Declare the bay with `interface:` set to a key registered in\n   `spec/schemas/connectors.yaml` whose note says what the opening takes and\n   cites the document, and give it neither `accepts` nor `default`. L6 does not\n   ask such a bay for a default while no part mates the key; the day a part\n   mates it, L6 asks again. The device type's export lists the bay with its\n   name and position and a description saying what it takes, and no port. A\n   `base` configuration states each such bay of a `traffic` group empty with\n   `''`, as it does any traffic bay. A new\n   key is a registry change: state it in the pull request as one. The gap that\n   names the missing module drawing stays.\n9a. **An open-frame chassis says so on the face: `open-frame: true`.** A\n    mid-plane chassis whose slots are two guide rails and nothing between them\n    is seen straight through wherever a slot is empty (the CommScope CH3000 is\n    the worked example in the library).\n    Left to itself, every empty bay compiles to a pocket as deep as its deepest\n    occupant, walls, floor and back, and the chassis reads in 3D as a row of\n    closed tubes. Declare `open-frame` on each face whose slots open into the\n    interior (front and rear for a mid-plane box): every bay on it becomes a\n    see-through mouth with no walls, a seated module is drawn over it, a pulled\n    one leaves the frame open, and the kit lines the inside of the box. If the\n    faceplates stand a gap apart that is clearance and not metal, give each bay\n    an `opening` of the full pitch so an empty span reads as one hole.\n10. **A carrier is a module with bays of its own.** A modular line card holding\n    adapters has those bays in its component contract, with `accepts` and a\n    `default` exactly as a chassis bay does. Check an occupant is actually\n    seatable before listing it. An occupant two slots wide, such as a\n    dual-slot PCIe card, says `slot-width: 2`, and only a bay whose `span`\n    names the bay it covers accepts it ([pcie-two-slot-bays-design.md](\n    pcie-two-slot-bays-design.md)). A device bay cannot span yet.\n11. **Read the guide's LED section for count and arrangement, and expect them\n    to differ per port family.** On one router the QSFP-DD ports carry a\n    stacked pair outside each block, the QSFP28 ports four above each column,\n    and the SFP28 ports one each.\n12. **Transcribe the spec table, into sections.** `attrs` is not a flat bag:\n    `physical / performance / power / thermal / environmental / platform /\n    features / management / compliance / lifecycle`, plus `other`. A key keeps\n    its own prefix (`power.power-max-w`, not `power.max-w`) because every attr\n    leaves the manifest as `data-<key>` on the SVG root, and keys are unique\n    across sections (L25). Do not restate what the structure already says:\n    `ports: 28` beside 28 placements is two sources for one fact, and the\n    prose one is the one no tool can use. `other` is for facts that fit no\n    section and it is counted (L24); use it honestly, not to avoid choosing.\n13. **Transcribe compliance, and do not tidy the wording.** `nebs: 'NEBS Level\n    3 (pre-test; certificate by request)'` is a materially different claim\n    from \"NEBS Level 3\", and shortening it would turn a hedge into a\n    certification.\n14. **Search for an end-of-life announcement.** Two minutes, and nearly always\n    public. Found: `lifecycle: {eol: announced, eol-announcement: <url>,\n    end-of-sale: ..., end-of-life: ...}`. Searched and found nothing:\n    `lifecycle: {eol: none-announced}`, because absent means nobody looked.\n\nOccupants (a transceiver in a cage) use `mate-to:` and carry no position of\ntheir own.\n\n**An occupant turns with its host, and may turn further on a seat that allows\nit.** A configuration's `occupants:` value can be a mapping, and its `turn:`\nis how far the occupant is turned on its seat, in degrees, relative to the\nseat: `occupants: {ground-stud-1: {ref: generic/ring-lug@1, turn: 90}}` leads\nthe lug's wire to the face's left on an upright stud. The turns a seat allows\nare its interface's `turns` in `spec/schemas/connectors.yaml`, narrowed by the\n`turns` on the part's presented connection point: a ground stud allows 0, 90,\n180 and 270, because the direction of a lug there is the installer's choice; a\nbarrier block's terminal screw allows 0 alone; a cage allows 0 alone. L146\nholds a `turn:` to the list and the build refuses any other. Leave `turn:` out\nand the build chooses: the wire goes down, then toward the nearer side edge of\nthe face, then the other side, then up, taking the first direction in which\nthe whole lug crosses no part, no bay and no other seat. Running past the edge\nof the face is allowed; a printed legend is avoided where a direction allows\nit. The choice is published per view as `seat-turns` in configs.json, and the\nexplorer seats by it. State a turn only where a source shows the installed\nlug (docs/connectors-dc-terminal-design.md, section 13.4).\n\nA placement that presents **more than one interface** says so with\n`interfaces:`. A Compact SFP (CSFP) cage is the case that needs it: the module\nfits a standard SFP cage and carries two independent BiDi fibre connections,\nso a 24-cage switch has 48 interfaces. They belong on the host cage, not the\noptic, because the switch's silicon has both whether or not a module is\nseated - `{ref: std/sfp-ganged@1, id: csfp-1-3, interfaces: [port-1, port-3]}`.\nThe DCIM export lists each interface and not the cage. The ids must be unique\nin the view and must not be a placement's or bay's id, and only a port can\npresent them (L105). Breakout is different and stays a description on one\ninterface: it is a mode a port is configured into, not two ports that always\nexist.\n\nA box that ships with its maker's own operating system says what that system\ncalls each port, in a top-level `interfaces:` block shaped like a\n[listing's](listing-a-nos.md):\n\n```yaml\ninterfaces:\n- {physical: 'port-{n}', name: 'Ethernet1/{n}', range: '1-54'}\n- {physical: mgmt-rj45, name: mgmt0}\n- {physical: mgmt-sfp, name: mgmt0}\n```\n\nThe hardware's own DCIM device type then names each interface by its rule, and\nby its faceplate id where no rule names it. Two connectors of one interface\ntake one name and export once. Cite where the names are stated, as for any\nother fact, and leave the block out where nothing states them. A name is what\na DCIM holds after import, so changing one is a major bump. A white box that\nruns other vendors' systems has no block; each NOS vendor's listing names its\nports.\n\nThe same rules also name a device's power outlets by their printed labels. A\nplacement id cannot spell `A1`, so a rack PDU maps each outlet to the label\nprinted beside it - `{physical: 'outlet-a{n}', name: 'A{n}', range: '1-7'}` -\nand the power outlet exports under that name. An outlet no rule names keeps its\nplacement id. The Eaton EVMI2130X is the worked example in the library.\n\nA line card says the same thing on a part: a cage part that presents two\ninterfaces carries `interfaces: [port-1, port-2]`, and the module type exports\nevery one of them. On a component, the ids must not be another part's,\nelement's or bay's id. L105 checks both. The worked example in the library is\nthe FELT-B, which numbers the ports of its 18 cages 1 to 36: a CSFP takes both\nports of a cage and an SFP only the odd one, and the module type exports 36.\n\n### Every port is usable\n\nA connector is a part that presents an interface, and the part that plugs into\nit is another part that names the same interface in `mates:`. Take a chassis\nground. `common/ground-stud@1` is class `ground` and presents `terminal-stud`.\nIts mate is `generic/ring-lug@1`, class `port` with `mates: terminal-stud`: the\nlug that clamps to the stud. The cable that joins them is a ground wire, a\ncable of media `ground` in the Rack Builder. The stud, the lug and the wire are\nthree things the library holds, so a modeller who lays a ground wire to the\nstud finds an end to land on at each side. A stud drawn as a grey circle in\n`panel.decor` is none of the three, and nothing can be laid to it.\n\nA new connector meets the rule in one of three ways:\n\n1. **Its mate is in the library.** Say nothing more; place the connector and\n   the check finds the mate.\n2. **The change adds the mate.** Draw it from a source. Where no source gives\n   its size, set `size-confidence: estimated` and write a `provenance` sentence\n   that names the drawing wanted, because a component has no `gaps` list to say\n   it in.\n3. **No mate can exist.** The part, or the interface's entry in\n   `spec/schemas/connectors.yaml`, or a pluggable family's rate in\n   `spec/schemas/pluggables.yaml`, says why in an `unmated:` sentence of at\n   least 40 characters. A sentence where a mate could exist is a gap, not a\n   sentence: it hides a missing part behind words, and it is a reviewer's call\n   to refuse it.\n\nA connector that cannot be modelled as a part in this change is not drawn as\ndecor to get past it. L197 warns on a decor `kind` that names a connector\n(`console-opening`, `earth-hole`, `inlet-housing`; the list is\n`spec/schemas/connector-decor-names.yaml`). The list is a floor of names, not a\nproof: decor kinds are free text, and a connector under another name passes it.\nA decor that is not a connector is renamed for what it is, `case-screw` and not\n`earth-screw`; a connector becomes a part.\n\n### Power figures\n\nEvery module you place or build gets its power figure, and the key says which\nway the power goes. Chassis power depends on what is in the chassis, so the\nfigure belongs on the module's contract: a module that **provides** power\n(`psu`, `power`) states `power-output-w`; a module that **consumes** it\n(`line-card`, `supervisor`, `fan`, `cooling`, `transceiver`) states\n`power-draw-max-w`, with `power-draw-typical-w` beside it where the vendor\ngives one. They are opposite signs of one unit and must never share a key.\nL28 is an error on the old `watts` and on device-level spellings used on a\nmodule. Numbers, not strings.\n\nVendors publish per-card power in the install or reference guide's\nspecifications appendix, not the datasheet. Such a table often gives one figure\nper card per ambient, and `power-draw-max-w` takes the highest. Find the\nambient before deciding a low figure is safe, because the spread can be most of\nthe figure.\n\n*Illustration, kept with its source because the numbers are the point.* The\nCisco ASR 9000 table gives the RSP-440 as 285 W at 25 C, 350 at 40 and 370 at\n55. The ASR 9912 fan tray in the same table is 290 W at 25 C and 1800 W at 55.\n\nIf no document you hold states it, write nothing and leave L27 standing. That\nwarning is the record that the figure is missing, and while it stands the\nchassis total is a floor rather than a total. An estimated figure is the same\nnumber minus the warning, and it will be summed by somebody who cannot see that\nyou guessed.\n\nCapture what a figure measures, not just its value. Three questions every time:\n**which measure** (typical, maximum; if unqualified, file it as `max` and say in\nprovenance that the vendor did not qualify it), **which scope** (card alone or\nwith its paired module, bare or configured chassis, at what ambient; use\n`power-envelope` on a device), and **which side of the meter** (a number under\n\"Power Consumption\" is not automatically consumption: one chassis datasheet\nprints 4000 W there, and its install guide shows that to be the AC input to\nprovision for a 3600 W load).\n\nWhen two documents give different numbers, work down this list and stop at the\nfirst that fits. Different measures (typical against maximum): record both.\nDifferent scopes: not comparable; the qualifier belongs with the figure. Same\nmeasure, same scope, different value: only now is it a conflict, recorded in\n`gaps:` as `reason: sources-disagree` with both figures and their sources.\nReaching for `sources-disagree` early manufactures a finding that is not there.\n\nTranscribe the vendor's chassis figure as the vendor's figure and do not\nreconcile it against your module total. Never add module draw to it, and do not\ntreat the total exceeding it as an error. They are two facts with two\nprovenances.\n\n### Every face\n\nModel six views, even where a face has no detail. Size them from the spec table\nso a rack elevation and the 3D box are right. A face with nothing documented on\nit says so in an `empty:` sentence that names what you searched; a missing view\nis indistinguishable from an unfinished one, and an empty view that states why\nis not. [deliberately-empty-faces.md](deliberately-empty-faces.md) is the\nreasoning.\n\n**Gate 4.** `lint.py` clean. Render both with and without silkscreen. Open the\nviewer: the tree reads chassis, then groups in tier order, every row `id -\nmodel`, indicators nested under what they indicate. Set `maturity: modelled`\nand lint again; L15 will tell you if the provenance is not good enough. Read\nthe capability level and its `blocked:` reason before calling it done. Lint\nafter every structural addition, not just at the end: rules see what is\ndeclared, so a collision is only visible once both sides exist. Adding the rear\nbays to one router immediately surfaced fifteen rivets sitting on the fan\nmodules.",
+   "tools": [
+    {
+     "name": "check_parts",
+     "description": "Run the parts check on the parts list of this face. The answer sorts every line: in the library with the exact ref to place, a new vendor component, a shared candidate, or unsure with a short list to pick from. Nothing in the answer stops the work. Call it again when the list changes; each call replaces the last answer.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "list"
+      ],
+      "properties": {
+       "list": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The parts list as plain text. A `vendor:` line and a `model:` line, then one line for each kind of port or part, its fields separated by `|`, such as `- port: sfp | count: 48 | rows: 2 | form: ganged | face: front` or `- part: common/fan-40mm | count: 4 | face: rear`."
+       }
+      }
+     }
+    },
+    {
+     "name": "add_candidate",
+     "description": "Hand in the contract and the skin of a shared candidate: a part the parts check answered as `shared-candidate`, built for this device in the vendor's namespace and marked for a maintainer. It is held to the vendor component rules. Calling it again with the same ref replaces both files.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "ref",
+       "contract",
+       "skin"
+      ],
+      "properties": {
+       "ref": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The candidate, exactly as the parts check wrote it: namespace/name@major."
+       },
+       "contract": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The whole text of its contract.yaml."
+       },
+       "skin": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The whole text of its default skin",
+        "an SVG.": null
+       }
+      }
+     }
+    },
+    {
+     "name": "set_group",
+     "description": "Declare a group for the parts of one family: the vendor's word for its members, what the family is for, and the number its members count from. Calling it again with the same id replaces that group.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "id",
+       "term",
+       "role"
+      ],
+      "properties": {
+       "id": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The name of the family: lower-case letters, digits and hyphens, such as `sfp28` or `mgmt`."
+       },
+       "term": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The vendor's word for one member: Port, Slot, LED."
+       },
+       "role": {
+        "type": "string",
+        "enum": [
+         "traffic",
+         "fabric",
+         "management",
+         "service",
+         "indicator",
+         "furniture",
+         "stack-control"
+        ],
+        "description": "What the family is for."
+       },
+       "origin": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "The number the members count from. Left out, it is 1."
+       },
+       "attrs": {
+        "type": "object",
+        "description": "What every member shares, such as {media: sfp28, speed: 25g}."
+       },
+       "mixed": {
+        "type": "string",
+        "minLength": 1,
+        "description": "For a block that spans media: the job its members do together."
+       },
+       "description": {
+        "type": "string",
+        "minLength": 1,
+        "description": "What the family is",
+        "in a sentence.": null
+       }
+      }
+     }
+    },
+    {
+     "name": "place_component",
+     "description": "Place one part on the front face under the id of the opening it goes in. With no `x` and `y` a library part is centred in that opening. Calling it again with the same id replaces that part.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "id",
+       "ref"
+      ],
+      "properties": {
+       "id": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The id of the opening the part goes in. A part that bolts onto the metal and has no opening takes a name of its own."
+       },
+       "ref": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The part, exactly as the parts check wrote it: namespace/name@major."
+       },
+       "x": {
+        "type": "number",
+        "description": "The part's left edge before any turn, in mm from the left of the face."
+       },
+       "y": {
+        "type": "number",
+        "description": "The part's top edge before any turn, in mm from the top of the face."
+       },
+       "rotate": {
+        "type": "number",
+        "description": "Degrees clockwise about the centre of the part."
+       },
+       "group": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The id of the group the part joins."
+       },
+       "number": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "The part's number in its group, as the panel prints it."
+       },
+       "for": {
+        "description": "For a lamp or a button: the id of the part it belongs to, a list of ids, or `chassis`."
+       },
+       "attrs": {
+        "type": "object",
+        "description": "What this one part states that its group does not."
+       }
+      }
+     }
+    },
+    {
+     "name": "fill_cutouts",
+     "description": "Place the same library part in each of the named openings, centred, under the id of the opening: a block of ports in one call. The parts are numbered in the order the ids are given.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "ids",
+       "ref"
+      ],
+      "properties": {
+       "ids": {
+        "type": "array",
+        "description": "The ids of the openings to fill, in the order the panel numbers them."
+       },
+       "ref": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The part, exactly as the parts check wrote it: namespace/name@major."
+       },
+       "rotate": {
+        "type": "number",
+        "description": "Degrees clockwise about the centre of each part: 180 for the lower row of a belly-to-belly pair."
+       },
+       "group": {
+        "type": "string",
+        "minLength": 1,
+        "description": "The id of the group the parts join."
+       },
+       "first": {
+        "type": "integer",
+        "minimum": 0,
+        "description": "The number of the first part in its group. Left out, it is 1."
+       }
+      }
+     }
+    },
+    {
+     "name": "move_components",
+     "description": "Move the named parts together by millimetres, right and down. Use it when the person says a part is a little off.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "ids"
+      ],
+      "properties": {
+       "ids": {
+        "type": "array",
+        "description": "The ids of the parts to move."
+       },
+       "dx": {
+        "type": "number",
+        "description": "Millimetres to the right. A negative number moves them left."
+       },
+       "dy": {
+        "type": "number",
+        "description": "Millimetres down. A negative number moves them up."
+       }
+      }
+     }
+    },
+    {
+     "name": "remove_components",
+     "description": "Take the named parts off the face.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "ids"
+      ],
+      "properties": {
+       "ids": {
+        "type": "array",
+        "description": "The ids of the parts to remove."
+       }
+      }
+     }
+    },
+    {
+     "name": "underlay_measure",
+     "description": "Measure between two points of the figure, in millimetres. Positions and sizes come from this answer and never from an estimate off the picture.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+       "a",
+       "b"
+      ],
+      "properties": {
+       "a": {
+        "type": "object",
+        "description": "A point {x, y} in figure pixels."
+       },
+       "b": {
+        "type": "object",
+        "description": "A point {x, y} in figure pixels."
+       }
+      }
+     }
+    },
+    {
+     "name": "underlay_status",
+     "description": "How far the figure can be trusted: its scale, its proof, the orthographic verdict, whether it may be measured and where it lies.",
+     "inputSchema": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {}
+     }
+    }
+   ],
+   "checks": [
+    {
+     "id": "components-file",
+     "says": "The files parse and fit the schema, every part placed is one the library or the proposal holds, and no shared part comes with the proposal.",
+     "lint": [
+      "L0",
+      "L1",
+      "L3",
+      "L5",
+      "shared",
+      "library-has",
+      "bad-path"
+     ]
+    },
+    {
+     "id": "components-parts-checked",
+     "says": "Every part placed is one the parts check answered, and each shared candidate placed has its contract and skin.",
+     "parts": [
+      "checked"
+     ]
+    },
+    {
+     "id": "components-in-cutouts",
+     "says": "Every part sits centred in an opening of its own, and no opening is left with nothing in it.",
+     "lint": [
+      "L39"
+     ]
+    },
+    {
+     "id": "components-on-face",
+     "says": "Every part lies on the face, inside its edges.",
+     "lint": [
+      "L150"
+     ]
+    },
+    {
+     "id": "components-grouped",
+     "says": "Every part is in a declared group, and a port says what media it takes.",
+     "lint": [
+      "L17",
+      "L18"
+     ]
+    },
+    {
+     "id": "components-by-their-legends",
+     "says": "Every legend names a part that is there and sits beside it, and no part covers a legend.",
+     "lint": [
+      "L14",
+      "L21"
+     ]
+    },
+    {
+     "id": "components-backed",
+     "says": "Every opening a part of the proposal draws is backed by a standard, unless the parts check marked the part \"new standard needed\".",
+     "lint": [
+      "L26"
+     ],
+     "unless": "new-standard-needed"
+    }
+   ],
+   "review": {
+    "shows": [
+     {
+      "id": "components-over-underlay",
+      "says": "The front face with every part in its opening, over the source underlay."
+     },
+     {
+      "id": "components-list",
+      "says": "Each part, the library part it is, its group and number, and each shared candidate with what it stands in for."
      }
     ]
    }

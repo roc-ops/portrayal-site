@@ -124,7 +124,7 @@ test('a relay that is listening is given the chat tools and the open stage\'s, a
   assert.deepEqual(relay.dials, [['ws://127.0.0.1:9333', ['webmcp.v1']]]);
   assert.deepEqual(relay.hello, {type: 'hello', ...PAGE});
   assert.deepEqual(relay.names().slice(0, 4), ['wait_for_person', 'say', 'read_stage', 'list_sources']);
-  assert.deepEqual(relay.names().slice(-2), ['remove_cutouts', 'submit_stage_for_review']);
+  assert.deepEqual(relay.names().slice(-2), ['remove_components', 'submit_stage_for_review']);
   assert.ok(relay.names().includes('set_panel'));
   assert.equal(new Set(relay.names()).size, relay.names().length, 'a tool two stages offer is given once');
   assert.ok(relay.names().includes('underlay_measure'));

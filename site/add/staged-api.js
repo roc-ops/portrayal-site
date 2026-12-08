@@ -155,7 +155,11 @@ export function createApiConnection({session, fetch = globalThis.fetch.bind(glob
   }
 
   function eventWords(event, view) {
-    if (event.type === 'message') return event.text;
+    // what the person clicked on the drawing goes with their words, named as the tools made it
+    if (event.type === 'message') {
+      return !event.pointed?.length ? event.text
+        : `${event.text}\n[From the page] The person is pointing at ${event.pointed.map(p => p.says).join('; and at ')}.`;
+    }
     // the person reopened an approved stage: the session's own sentence says what follows
     if (event.type === 'reopened') return `[From the page] ${event.say}`;
     if (!event.approved) return `[From the page] The person did not approve the ${event.stage} stage, and it is open again. Their notes: ${event.notes}`;

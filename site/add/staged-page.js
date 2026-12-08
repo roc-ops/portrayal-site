@@ -11,17 +11,27 @@
 // (staged-sources.js) and shows what the agent read from them: the facts with
 // their document and page, the gaps, and what stops the work.
 //
+// A CLICK ON THE DRAWING POINTS AT A PART (Portrayal #1995). The model is an
+// image, so the drawing lays a clear hit area over each opening, legend and
+// part the tools made (staged-drawing.js). A click sends session.point, and
+// the person's next message carries what they pointed at.
+//
+// A STAGE REVIEW SHOWS THE STAGE'S TABLE, from the kit's own review content
+// (staged-review.js): the ears and the kits, every opening, every legend,
+// every part. The drawing stays the page's one drawing.
+//
 // AN AGENT CONNECTION ATTACHES TO THE SESSION, not to this file: `ready`
 // resolves to {session}, and a connection module (the API key, #1990; the
 // relay, #1991) takes the session from there. window.addStaged is the same
 // object, for the browser check's stand-in agent and for trying a call from
 // the console.
 import {$, el} from './dom.js';
-import {loadStages, lintProposal, renderProposal, warmUp, DIST_URL} from './kit.js';
-import {createSession, knownDevice} from './staged-session.js';
+import {loadStages, lintProposal, renderProposal, partsCheck, partsLibrary, warmUp, DIST_URL} from './kit.js';
+import {createSession, knownDevice, libraryPart} from './staged-session.js';
 import {browserStore} from './staged-store.js';
 import {createSources} from './staged-sources.js';
-import {stageDrawing, withoutSilkscreen, faceBox} from './staged-drawing.js';
+import {stageDrawing, faceBox} from './staged-drawing.js';
+import {reviewShown} from './staged-review.js';
 
 const WHO = {person: 'You', agent: 'AI', review: 'Review', page: 'Page'};
 const FACTS = {'part-numbers': 'Part numbers', width: 'Width', height: 'Height', depth: 'Depth', 'rack-units': 'Rack units',
@@ -51,6 +61,8 @@ function compose(view) {
     underlay: figure && view.underlay && view.underlay.use !== 'count' ? {href: figure.href, placement: view.underlay.placement} : null,
     fade: fade(),
     highlight: action?.change ? {box: action.change.box, index: action.index} : null,
+    // what the person can click to point at, each with whether it is pointed at now
+    parts: view.pointable.filter(p => p.face === 'front').map(p => ({...p, pointed: view.pointed.some(x => x.kind === p.kind && x.id === p.id)})),
   });
   $('stagedDrawing').replaceChildren(...(drawing ? [drawing] : []));
 }
@@ -66,15 +78,15 @@ async function draw(view) {
     drawStatus('Drawing…');
     let face = null;
     try {
-      face = (await renderProposal(view.files)).faces?.front ?? null;
+      // the bare panel is the renderer's to draw: nothing is cut out of its answer here
+      face = (await renderProposal(view.files, silk ? {} : {without: ['silkscreen']})).faces?.front ?? null;
     } catch (e) {
       if (run === drawRun) drawStatus(`The proposal could not be drawn: ${e.message}`);
     }
     if (run !== drawRun) return;
     if (face) {
-      const shown = silk ? face : withoutSilkscreen(face);
       if (model) URL.revokeObjectURL(model.href);
-      model = {key, href: URL.createObjectURL(new Blob([shown], {type: 'image/svg+xml'})), box: faceBox(shown)};
+      model = {key, href: URL.createObjectURL(new Blob([face], {type: 'image/svg+xml'})), box: faceBox(face)};
       drawStatus('');
     }
   } else if (!view.files.length && model) {
@@ -201,18 +213,24 @@ function showStages(view) {
 function showReview(view) {
   const r = view.review;
   const box = $('stagedReview');
-  if (!r) { box.hidden = true; delete box.dataset.stage; return; }
+  if (!r) {
+    box.hidden = true;
+    delete box.dataset.stage;
+    delete $('stagedReviewShows').dataset.shown;
+    delete $('stagedReviewShows').dataset.showing;
+    return;
+  }
   box.dataset.stage = r.stage;
   box.dataset.passed = String(r.passed);
   $('stagedReviewSays').textContent = r.passed
     ? 'The checks pass. Look at what this stage shows, then approve the stage or say what is wrong.'
     : `The checks still fail after ${r.attempts} attempts. Say what to do next; the stage cannot be approved as it is.`;
-  $('stagedReviewShows').replaceChildren(...r.shows.map(x => el('li', {text: x.says})));
   $('stagedReviewFailures').replaceChildren(...r.failures.map(f =>
     el('li', {text: `${f.rule ?? f.check}${f.line ? ` line ${f.line}` : ''}: ${f.message}`})));
   // what approving this review chooses: to carry on with a device the library already holds
   const notices = r.notices ?? [];
-  $('stagedReviewNotices').replaceChildren(...notices.map(x => el('p', {'data-notice': x.id, text: `${x.says} Approving this stage is your choice to carry on.`})));
+  $('stagedReviewNotices').replaceChildren(...notices.map(x => el('p', {'data-notice': x.id,
+    text: x.id === 'in-library' ? `${x.says} Approving this stage is your choice to carry on.` : x.says})));
   $('stagedReviewNotices').hidden = !notices.length;
   // a reopened stage: the approved stages after it were kept, and their checks ran again
   const later = r.later ?? [];
@@ -228,6 +246,36 @@ function showReview(view) {
   $('stagedApprove').disabled = !r.passed;
   if (box.hidden) { $('stagedNotes').value = ''; $('stagedReviewWhy').textContent = ''; }
   box.hidden = false;
+  showReviewTables(view);
+}
+
+// WHAT THE STAGE SHOWS, AS A TABLE (Portrayal #1995): the ears and the kits,
+// every opening, every legend, every part. It is the kit's own review content,
+// which the checkout's local review page is made from too. It is drawn once
+// for a review and says when it is there: data-shown is the record it shows.
+let tablesRun = 0;
+async function showReviewTables(view) {
+  const box = $('stagedReviewShows');
+  const key = String(session.record().actions.length);
+  if (box.dataset.shown === key || box.dataset.showing === key) return;
+  const run = ++tablesRun;
+  box.dataset.showing = key;
+  delete box.dataset.shown;
+  // the words first, so the review is never empty while the table is made
+  box.replaceChildren(...view.review.shows.map(x => el('li', {'data-shows': x.id}, [el('p', {text: x.says})])));
+  const shown = await reviewShown({view, render: (files, options) => renderProposal(files, options)});
+  if (run !== tablesRun || !session.view().review) return;
+  const table = (rows, cls) => el('table', {class: cls}, [el('tbody', {}, rows.map(r =>
+    el('tr', {}, [el('th', {scope: 'row', text: r[0]}), ...r.slice(1).map(c => el('td', {text: String(c ?? '')}))])))]);
+  box.replaceChildren(...shown.map(x => el('li', {'data-shows': x.id}, [
+    el('p', {text: x.says}),
+    ...(x.drawn ? [el('p', {class: 'staged-hint', text: 'It is on the drawing, to the left.'})] : []),
+    ...(x.note ? [el('p', {class: 'staged-hint', 'data-note': '', text: x.note})] : []),
+    ...(x.rows.length ? [table(x.rows, 'staged-shown')] : []),
+    ...(x.gaps ? [el('p', {class: 'staged-hint', text: 'Not found in the documents:'}), table(x.gaps, 'staged-shown staged-shown-gaps')] : []),
+  ])));
+  delete box.dataset.showing;
+  box.dataset.shown = key;
 }
 
 function showActions(view) {
@@ -245,8 +293,32 @@ function showActions(view) {
 
 function showChat(view) {
   const log = $('stagedChat');
-  log.replaceChildren(...view.chat.map(c => el('p', {class: 'staged-say', 'data-from': c.from, 'data-who': WHO[c.from] ?? c.from, text: c.text})));
+  log.replaceChildren(...view.chat.map(c => el('p', {class: 'staged-say', 'data-from': c.from, 'data-who': WHO[c.from] ?? c.from},
+    [c.text, ...(c.pointed ? [el('span', {class: 'staged-said-at', text: `Pointing at ${c.pointed.join('; and at ')}.`})] : [])])));
   log.scrollTop = log.scrollHeight;
+}
+
+// What the person is pointing at, beside the chat box: it goes with their next
+// message. Each can be taken back here as well as by a second click on it.
+function showPointed(view) {
+  const box = $('stagedPointed');
+  box.dataset.count = String(view.pointed.length);
+  box.replaceChildren(...view.pointed.map(p => {
+    const b = el('button', {type: 'button', class: 'staged-link', 'aria-label': `Stop pointing at ${p.says}`, text: 'Remove'});
+    b.addEventListener('click', () => session.point(p.kind, p.id));
+    return el('li', {'data-kind': p.kind, 'data-part': p.id}, [el('span', {text: `Pointing at ${p.says}.`}), b]);
+  }));
+  $('stagedPointHint').hidden = !view.pointable.length || view.pointed.length > 0;
+}
+
+// A shared candidate is said once, when the parts check first answers with one.
+function showCandidates(view) {
+  const box = $('stagedCandidate');
+  box.dataset.told = String(view.told.candidate);
+  box.dataset.count = String(view.candidates.length);
+  box.hidden = view.told.candidate || !view.candidates.length;
+  $('stagedCandidateList').replaceChildren(...view.candidates.map(c =>
+    el('li', {'data-ref': c.ref, text: `${c.ref}, in place of ${c.for} (${c.marks.join(', ')})`})));
 }
 
 function show(view) {
@@ -259,6 +331,8 @@ function show(view) {
   showReview(view);
   showActions(view);
   showChat(view);
+  showPointed(view);
+  showCandidates(view);
   $('stagedUnderlayStatus').textContent = underlayWords(view);
   const st = view.underlay?.status;
   $('stagedUnderlayStatus').dataset.figure = !st ? 'none' : !st.pxPerMm ? 'unscaled' : st.proof?.ok ? 'proved' : 'unproved';
@@ -306,6 +380,19 @@ $('stagedSendNotes').addEventListener('click', () => answer({notes: $('stagedNot
 
 $('stagedSource').addEventListener('change', e => { if (e.target.files.length) addSources([...e.target.files]); });
 $('stagedProviderOk').addEventListener('click', () => session.tell('provider'));
+$('stagedCandidateOk').addEventListener('click', () => session.tell('candidate'));
+
+// A click on a thing in the drawing points at it; Enter or Space does the same
+// from the keyboard. The hit areas are the page's own rectangles over the image.
+const pointAt = e => {
+  const hit = e.target.closest?.('.staged-part');
+  if (hit) session.point(hit.dataset.kind, hit.dataset.part);
+  return !!hit;
+};
+$('stagedDrawing').addEventListener('click', pointAt);
+$('stagedDrawing').addEventListener('keydown', e => {
+  if ((e.key === 'Enter' || e.key === ' ') && pointAt(e)) e.preventDefault();
+});
 
 // The fade moves both layers; the flip jumps between its two ends, the figure
 // alone and the model alone, so a small offset shows as movement.
@@ -336,7 +423,11 @@ async function open() {
     devices ??= (await (await fetch(new URL('devices.json', DIST_URL))).json()).devices;
     return knownDevice(devices, device);
   };
-  session = await createSession({stages, lint: files => lintProposal(files), store, host: {...docs.host, known}});
+  // the parts check is the kit's own, over this site's published index; a part's size is read from the same index
+  let library = null;
+  const component = async ({ref}) => libraryPart((library ??= await partsLibrary()).components, ref);
+  const parts = ({list}) => partsCheck(list);
+  session = await createSession({stages, lint: files => lintProposal(files), store, host: {...docs.host, known, parts, component}});
   const view = session.view();
   session.on(show);
   show(view);

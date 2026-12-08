@@ -66,3 +66,8 @@ export const SHARED_NAMESPACES = kit.SHARED_NAMESPACES;
 export const loadStages = (options = {}) => kit.loadStages(withBundle(options));
 export const createStagedBuild = kit.createStagedBuild;
 export const replayRecord = kit.replayRecord;
+
+// What a stage review shows (Portrayal #1993, #1995): reviewContent({review,
+// files, render, sources}) is the kit's own, the code a checkout's local
+// review page is made by. site/add/staged-review.js is the one caller.
+export const reviewContent = kit.reviewContent;
