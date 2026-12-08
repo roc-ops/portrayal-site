@@ -4607,7 +4607,7 @@ def check_add_staged_relay(page, base):
     if "Waiting for your AI to start" not in says():
         bad.append(f"relay: with a relay and no AI yet the page says {says()!r}")
     # The relay is given every tool at once; the page refuses what is not open.
-    if not until(lambda: relay["tools"] is not None) or relay["tools"][:4] != TOOLS or relay["tools"][-2:] != PANEL_TOOLS[::3] \
+    if not until(lambda: relay["tools"] is not None) or relay["tools"][:4] != TOOLS or relay["tools"][-2:] != ["remove_cutouts", "submit_stage_for_review"] or "set_panel" not in relay["tools"] \
             or len(set(relay["tools"])) != len(relay["tools"]) or "underlay_measure" not in relay["tools"]:
         bad.append(f"relay: the relay is given {relay['tools']}")
     given = relay["tools"]
@@ -4761,7 +4761,7 @@ def datasheet_pdf():
     return out
 
 
-@extra("add-staged.html builds the sources stage and the panel stage with a stand-in agent: the documents read in the tab, the provider notice once, the facts with their pages, the stops, the figure chosen and aligned by tools, the chat both ways, the drawing after each call, fade and flip, the action list, the stage reviews, and the same stage and review after a reload")
+@extra("add-staged.html builds the sources, panel, ears and cutouts stages with a stand-in agent: the documents read in the tab, the provider notice once, the facts with their pages, the stop and the notice, the figure chosen and aligned by tools, the chat both ways, the drawing after each call, fade and flip, the action list, the stage reviews, the same stage and review after a reload, each opening as it is added with overlap and edge checks, and an approved stage reopened with only the failing later stage coming back")
 def check_add_staged(page, base):
     bad = []
     page.on("pageerror", lambda e: bad.append(f"staged: uncaught {e}"))
@@ -4834,20 +4834,24 @@ def check_add_staged(page, base):
 
     # 3. THE FACTS, EACH WITH ITS DOCUMENT AND PAGE, AND WHAT STOPS THE WORK.
     # A device the library holds and a modular chassis are said by the page
-    # itself, before anything is drawn.
+    # itself, before anything is drawn. Only the modular chassis is a stop: a
+    # device the library holds is a notice, and the person may carry on,
+    # knowing the library's device is used in place of theirs (ADR 0002).
     held = page.evaluate("async () => { const d = (await (await fetch('/assets/dist/devices.json')).json()).devices[0]; return [d.ns, d.name, d.manufacturer, d.model]; }")
     named = {"vendor": "acme", "name": "sw-48", "manufacturer": "Acme", "model": "SW-48", "form": "fixed", "document": "sheet.pdf", "page": 1}
     agent("set_device", {**named, "vendor": held[0], "name": held[1], "manufacturer": held[2], "model": held[3]})
     try:
-        page.wait_for_selector("#stagedStops:not([hidden]) [data-stop='in-library']", timeout=READY_MS)
+        page.wait_for_selector("#stagedNotices:not([hidden]) [data-notice='in-library']", timeout=READY_MS)
     except Exception:
         bad.append(f"staged: a device the library holds ({held[0]}/{held[1]}) is not said to be there")
+    if page.is_visible("#stagedStops") or "used in place of this one" not in (page.text_content("#stagedNotices") or ""):
+        bad.append(f"staged: a device the library holds is shown as a stop, or the person is not told what carrying on means: {page.text_content('#stagedNotices')!r}")
     agent("set_device", {**named, "form": "modular"})
     stops = page.evaluate("() => [...document.querySelectorAll('#stagedStops [data-stop]')].map(n => n.dataset.stop)")
     if stops != ["modular"] or "modular chassis" not in page.text_content("#stagedStops"):
         bad.append(f"staged: a modular chassis shows the stops {stops}")
     agent("set_device", named)
-    if page.is_visible("#stagedStops") or page.text_content("#stagedDevice") != "Acme SW-48":
+    if page.is_visible("#stagedStops") or page.is_visible("#stagedNotices") or page.text_content("#stagedDevice") != "Acme SW-48":
         bad.append(f"staged: a new fixed device still shows a stop, or is named {page.text_content('#stagedDevice')!r}")
     for fact, value in {"part-numbers": "SW-48-AC", "width": "440 mm", "height": "80 mm", "depth": "300 mm",
                         "rack-units": "2", "power": "150 W"}.items():
@@ -5073,14 +5077,153 @@ def check_add_staged(page, base):
         bad.append(f"staged: what the agent had not been given before the reload reached it as {got}")
     page.click("#stagedApprove")
     got = hears()
-    if got != {"type": "verdict", "stage": "panel", "approved": True, "next": None}:
+    if got != {"type": "verdict", "stage": "panel", "approved": True, "next": "ears"}:
         bad.append(f"staged: the approval reached the agent as {got}")
-    if review() or page.get_attribute("#stagedStage", "data-state") != "done":
-        bad.append("staged: after the approval the review is still up, or the page does not say every stage is approved")
+    if review() or page.get_attribute("#stagedStage", "data-stage") != "ears":
+        bad.append("staged: after the approval the review is still up, or the next stage is not open")
     if "approved and protected" not in agent("set_panel", panel).get("refused", ""):
         bad.append("staged: an approved stage was changed")
 
-    # 10. ANOTHER DEVICE can be started, and only then is the saved work
+    # 10. THE EARS AND THE KITS (Portrayal #1994). The agent says whether the
+    # ears are built into the face or separate, and the chassis width decides
+    # which can be true: a 440 mm body has no ears in its face.
+    stages = lambda: page.evaluate("() => [...document.querySelectorAll('#stagedStages li')].map(n => [n.dataset.stage, n.dataset.state])")
+    approve = lambda: (page.wait_for_selector("#stagedReview:not([hidden])", timeout=READY_MS), page.click("#stagedApprove"), hears())[2]
+    if tools() != ["set_ears", "add_kit", "remove_kit", "submit_stage_for_review"]:
+        bad.append(f"staged: the ears stage's tools are {tools()}")
+    if stages() != [["sources", "approved"], ["panel", "approved"], ["ears", "open"], ["cutouts", "waiting"]]:
+        bad.append(f"staged: the stage list reads {stages()}")
+    got = agent("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "not open" or "built into the face or separate" not in str(got["result"].get("failures")):
+        bad.append(f"staged: the ears stage went to review with nothing stated: {got}")
+    if "480 mm wide or more" not in agent("set_ears", {"ears": "built-in", "source": "Guide p. 4"}).get("refused", ""):
+        bad.append("staged: ears built into a 440 mm face were taken")
+    got = agent("set_ears", {"ears": "separate", "positions": [{"name": "flush", "at": 0, "default": True}], "source": "Guide p. 4, figure 2"})
+    if not got.get("ok"):
+        bad.append(f"staged: separate ears were refused: {got}")
+    got = agent("add_kit", {"ref": "acme/no-such-kit@1", "supply": "in-box"})
+    got = agent("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "not open" or "L161" not in [f.get("rule") for f in got["result"].get("failures", [])]:
+        bad.append(f"staged: a kit the library does not hold went to review: {got}")
+    agent("remove_kit", {"ref": "acme/no-such-kit@1"})
+    if agent("submit_stage_for_review").get("result", {}).get("review") != "open":
+        return bad + ["staged: the ears stage did not open its review"]
+    page.wait_for_selector("#stagedReview[data-stage='ears']:not([hidden])", timeout=READY_MS)
+    got = approve()
+    if got != {"type": "verdict", "stage": "ears", "approved": True, "next": "cutouts"}:
+        bad.append(f"staged: the approval of the ears reached the agent as {got}")
+
+    # 11. THE CUTOUTS. Each opening appears on the drawing as the agent adds it,
+    # over the source underlay, and a click on the call outlines it. The stage
+    # goes to review only when no two overlap and all lie on the face.
+    page.wait_for_selector("#stagedStage[data-stage='cutouts'][data-state='open']", timeout=READY_MS)
+    href = lambda: page.get_attribute("#stagedDrawing image.staged-model", "href")
+    at, was = actions(), href()
+    row = {"prefix": "p", "count": 4, "x": 40, "y": 30, "w": 14, "h": 10, "pitch": 20}
+    got = agent("add_cutout_row", row)
+    if (got.get("result") or {}).get("box") != {"x": 40, "y": 30, "w": 74, "h": 10} or got["result"].get("count") != 4:
+        return bad + [f"staged: the row of openings was not added: {got}"]
+    drawn(at + 1)
+    if href() == was or not page.query_selector("#stagedDrawing .source-underlay image"):
+        bad.append("staged: the drawing did not follow the openings, or the figure is no longer under them")
+    cut = page.evaluate("""async () => { const v = window.addStaged.session.view();
+        const {renderProposal} = await import('/site/add/kit.js');
+        const face = (await renderProposal(v.files)).faces.front;
+        return ['p1', 'p2', 'p3', 'p4'].filter(id => face.includes(id)).length; }""")
+    if cut != 4:
+        bad.append(f"staged: the library's drawing of the proposal shows {cut} of the 4 openings")
+    page.click(f"#stagedActions button[data-index='{at}']")
+    if outline() != [40, 30, 74, 10]:
+        bad.append(f"staged: clicking the row outlines {outline()}, not the box of its four openings")
+    was = href()
+    agent("set_cutout", {"id": "console", "x": 46, "y": 32, "w": 12, "h": 12})          # over p1, and
+    agent("set_cutout", {"id": "usb", "x": 436, "y": 70, "w": 12, "h": 6})              # off the right edge
+    drawn(at + 3)
+    if href() == was:
+        bad.append("staged: one more opening did not change the drawing")
+    got = agent("submit_stage_for_review")
+    found = sorted({(f.get("check"), f.get("rule")) for f in got.get("result", {}).get("failures", [])})
+    if got.get("result", {}).get("review") != "not open" or found != [("cutouts-apart", "L39"), ("cutouts-on-face", "L150")] or review():
+        bad.append(f"staged: openings that overlap and one off the face were not both refused: {found}")
+    agent("move_cutouts", {"ids": ["console"], "dx": 100})
+    agent("remove_cutouts", {"ids": ["usb"]})
+    if agent("submit_stage_for_review").get("result", {}).get("review") != "open":
+        return bad + ["staged: the cutouts did not open their review once they were apart and on the face"]
+    page.wait_for_selector("#stagedReview[data-stage='cutouts']:not([hidden])", timeout=READY_MS)
+    if "Every opening" not in page.text_content("#stagedReviewShows"):
+        bad.append(f"staged: the cutouts review does not say what it shows: {page.text_content('#stagedReviewShows')!r}")
+
+    # 12. AN APPROVED STAGE CAN BE REOPENED, BY THE PERSON. Looking at the
+    # openings over the figure, the person sees the figure itself lies 2 mm too
+    # far right. Its alignment was approved with the sources stage, so they
+    # reopen that stage: the agent is told, moves the figure, and the stages
+    # after it are kept and checked again.
+    if "no tool named" not in agent("reopen_stage", {"stage": "sources"}).get("refused", ""):
+        bad.append("staged: the agent has a tool that reopens a stage")
+    if page.query_selector("#stagedStages [data-reopen='cutouts']") or not page.query_selector("#stagedStages [data-reopen='sources']"):
+        bad.append("staged: a stage that is not approved offers Reopen, or an approved one does not")
+    page.click("#stagedStages [data-reopen='sources']")
+    got = hears()
+    if {k: got.get(k) for k in ("type", "stage", "closed", "kept")} != {"type": "reopened", "stage": "sources", "closed": "cutouts", "kept": ["panel", "ears"]}:
+        bad.append(f"staged: the reopening reached the agent as {got}")
+    page.wait_for_selector("#stagedStage[data-stage='sources'][data-state='open']", timeout=READY_MS)
+    if review() or stages() != [["sources", "open"], ["panel", "approved"], ["ears", "approved"], ["cutouts", "waiting"]]:
+        bad.append(f"staged: after the reopening the review is still up, or the stage list reads {stages()}")
+    got = agent("underlay_shift", {"dx": -2})
+    if not got.get("ok"):
+        bad.append(f"staged: the figure could not be moved in the reopened sources stage: {got}")
+    for _ in range(50):
+        if (figure_at() or {}).get("x") == -32:
+            break
+        page.wait_for_timeout(100)
+    if (figure_at() or {}).get("x") != -32 or (model() or {}).get("width") != 440:
+        bad.append(f"staged: the reopened alignment left the figure at {figure_at()} and the model at {model()}")
+    if agent("submit_stage_for_review").get("result", {}).get("review") != "open":
+        return bad + ["staged: the reopened sources stage did not open its review"]
+    page.wait_for_selector("#stagedReview[data-stage='sources']:not([hidden])", timeout=READY_MS)
+    later = lambda: page.evaluate("() => [...document.querySelectorAll('#stagedReviewLater li')].map(n => [n.dataset.stage, n.dataset.passed])")
+    if later() != [["panel", "true"], ["ears", "true"]]:
+        bad.append(f"staged: the review of a reopened stage shows the later stages as {later()}")
+    got = approve()
+    if got != {"type": "verdict", "stage": "sources", "approved": True, "next": "cutouts"}:
+        bad.append(f"staged: the approval of the reopened sources reached the agent as {got}")
+    # the cutouts are as they were, and go to review again in their turn
+    page.wait_for_selector("#stagedStage[data-stage='cutouts'][data-state='open']", timeout=READY_MS)
+    if agent("submit_stage_for_review").get("result", {}).get("review") != "open":
+        return bad + ["staged: the cutouts did not go back to review after the sources were approved again"]
+    got = approve()
+    if got != {"type": "verdict", "stage": "cutouts", "approved": True, "next": None}:
+        bad.append(f"staged: the approval of the cutouts reached the agent as {got}")
+    page.wait_for_selector("#stagedStage[data-state='done']", timeout=READY_MS)
+
+    # 13. ONLY A LATER STAGE THAT NOW FAILS COMES BACK. The person reopens the
+    # panel and has it made 100 mm wide. The ears still pass; the openings no
+    # longer fit on the face, so the review says the cutouts will come back,
+    # and after the approval they are the one open stage, with what they held.
+    page.click("#stagedStages [data-reopen='panel']")
+    got = hears()
+    if got.get("kept") != ["ears", "cutouts"]:
+        bad.append(f"staged: reopening the panel reached the agent as {got}")
+    agent("set_panel", {**panel, "width": 100})
+    got = agent("submit_stage_for_review").get("result", {})
+    if got.get("review") != "open" or [(x["stage"], x["passed"]) for x in got.get("later", [])] != [("ears", True), ("cutouts", False)]:
+        return bad + [f"staged: the reopened panel's submission answers {got}"]
+    page.wait_for_selector("#stagedReview[data-stage='panel']:not([hidden])", timeout=READY_MS)
+    if later() != [["ears", "true"], ["cutouts", "false"]] or "comes back to review" not in page.text_content("#stagedReviewLaterSays"):
+        bad.append(f"staged: the review does not say the cutouts will come back: {later()} {page.text_content('#stagedReviewLaterSays')!r}")
+    got = approve()
+    back = [r.get("stage") for r in got.get("returned", [])]
+    if (got.get("stage"), got.get("next"), back) != ("panel", "cutouts", ["cutouts"]) or not got["returned"][0].get("failures"):
+        bad.append(f"staged: the approval that sends the cutouts back reached the agent as {got}")
+    page.wait_for_selector("#stagedStage[data-stage='cutouts'][data-state='open']", timeout=READY_MS)
+    if stages() != [["sources", "approved"], ["panel", "approved"], ["ears", "approved"], ["cutouts", "open"]]:
+        bad.append(f"staged: after the approval the stage list reads {stages()}")
+    if "approved and protected" not in agent("set_ears", {"ears": "none", "source": "x"}).get("refused", ""):
+        bad.append("staged: the ears stage passed its checks again and was opened all the same")
+    if page.evaluate("() => window.addStaged.session.view().files[0].text.includes('id: p4')") is not True:
+        bad.append("staged: the cutouts that came back to review lost what they held")
+
+    # 14. ANOTHER DEVICE can be started, and only then is the saved work
     # replaced: the first click says what the second will do.
     page.click("#stagedNew")
     if "replaces" not in page.text_content("#stagedNew"):
