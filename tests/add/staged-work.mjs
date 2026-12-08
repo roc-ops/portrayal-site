@@ -34,3 +34,39 @@ export async function sourced(s) {
   assert.equal(s.verdict({approved: true}).ok, true);
   assert.deepEqual(await s.next({timeoutMs: 5}), {type: 'verdict', stage: 'sources', approved: true, next: 'panel'});
 }
+
+// ---- a work at the components stage, with parts the library lacks (Portrayal #1997) ----
+export const PSU = 'acme/psu-150w@1';
+export const CAGE = 'acme/osfp-xd@1';
+export const LACKING_LIST = 'vendor: Acme\nmodel: SW-48\n- part: acme/psu-150w | count: 1 | face: front\n- port: osfp-xd | count: 1 | form: single | face: front\n';
+const line = (n, group, ref, more = {}) => ({n, text: '', kind: 'part', group, ref, marks: [], candidateFor: null, type: null, note: null,
+  standard: null, count: 1, rows: 1, face: 'front', form: null, forms: null, choose: null, candidates: [], more: 0, reason: '', ...more});
+// What the parts check answers the list, as the kit's own check gives it: a
+// new vendor component, and a shared candidate for a standard nobody lists.
+export const LACKING = {format: 2, vendor: {name: 'Acme', ns: 'acme', known: false}, model: 'SW-48',
+  lines: [line(3, 'new-vendor-component', PSU),
+    line(4, 'shared-candidate', CAGE, {kind: 'port', marks: ['shared candidate', 'new standard needed'], candidateFor: 'osfp-xd', type: 'other'})],
+  counts: {'in-library': 0, 'new-vendor-component': 1, 'shared-candidate': 1, unsure: 0},
+  newVendorComponents: ['acme/psu-150w'], sharedCandidates: [{ref: CAGE, for: 'osfp-xd', newStandard: true, lines: [4]}],
+  newStandards: ['osfp-xd'], unknownVendors: ['acme'], unread: []};
+// The part of a host that answers the parts check with it: host(lacking).
+export const lacking = {parts: async () => LACKING, component: async () => null};
+
+/** The front face built and approved up to the components stage, with two
+ *  openings, nothing printed, and the parts check run. */
+export async function toComponents(s) {
+  const approve = async () => {
+    assert.equal((await s.call('submit_stage_for_review', {})).result.review, 'open');
+    assert.equal(s.verdict({approved: true}).ok, true);
+    return s.next({timeoutMs: 5});
+  };
+  await sourced(s);
+  await s.call('set_panel', {width: 440, height: 43.6, depth: 300, ru: 1, source: 'Datasheet p. 2, table 1'});
+  await approve();
+  await s.call('set_ears', {ears: 'separate', source: 'Install guide p. 12'});
+  await approve();
+  await s.call('add_cutout_row', {prefix: 'p', count: 2, x: 46, y: 12, w: 14.5, h: 10, pitch: 16});
+  await approve();
+  assert.equal((await approve()).next, 'components');
+  assert.equal((await s.call('check_parts', {list: LACKING_LIST})).ok, true);
+}

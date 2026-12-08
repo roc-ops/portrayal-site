@@ -152,11 +152,13 @@ export function createRelayLink({session, socket, timers, page, onState = () => 
     const st = view.stage;
     if (!st) return {stage: null, tools: names, review: 'not open', say: 'Every stage is approved. Nothing is left to build here.'};
     return {
-      stage: {id: st.id, title: st.title, produces: st.produces, instructions: st.instructions, checks: st.checks.map(c => c.says)},
+      // a stage of a side run says which part it builds (Portrayal #1997)
+      stage: {id: st.id, ...(st.part ? {part: st.part} : {}), title: st.title, produces: st.produces, instructions: st.instructions, checks: st.checks.map(c => c.says)},
       tools: names,
       review: view.review ? 'open' : 'not open',
-      say: view.review ? 'The stage review is open. The person answers it on the page: wait for their verdict.'
-        : `Build this stage with its tools, then call ${SUBMIT}.`,
+      say: (st.part ? `This stage is of the part ${st.part}, which is built in a side run. ` : '')
+        + (view.review ? 'The stage review is open. The person answers it on the page: wait for their verdict.'
+          : `Build this stage with its tools, then call ${SUBMIT}.`),
     };
   }
 

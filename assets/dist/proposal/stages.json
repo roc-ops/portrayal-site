@@ -1354,7 +1354,7 @@
     "views.front.components"
    ],
    "guide": "Stage 4: the components",
-   "instructions": "Now populate. Reuse before building.\n\n**Every port on a device must be usable: anything that takes a cable, cord,\nplug, lug or pluggable is modelled as a connector part, and the library holds\nsomething that plugs into it. The change that adds a connector adds its mate.\nIf no mate can exist, the connector says why in a sentence.** The worked\nexample and the three ways to meet it are under\n[Every port is usable](#every-port-is-usable), after the placements below;\nGate 4b checks it.\n\n1. **Search `library/components/` first.** `std/` and `common/` hold cages,\n   jacks, lamps, PSUs and fans that conform to registry standards. A port is\n   `std/sfp@1`, not a new rectangle. The\n   [components README](../library/components/README.md) says which namespace a\n   new part goes in and how it is named.\n2. **Build a new component only when nothing fits and you have a source for\n   its dimensions.** A new component with `estimated` size is a last resort and\n   must say so. Reuse applies inside a component too: a module's faceplate\n   carries standard hardware, an inlet, a jack, a lamp, and the component\n   composes those through `parts:` rather than redrawing them. A PSU here once\n   got a hand-drawn \"IEC C13\" that was not one; `std/c14-inlet` as a `parts:`\n   entry was both correct and shorter.\n3. **Bays are for things that seat into an opening; everything else is a\n   placement.** If the guide has a replacement procedure for it, it is a part,\n   not decoration, but that does not make it a bay. Ask how it is held on: it\n   slides into an opening (PSU, fan, line card), so a `bay` with `accepts:`,\n   whose dark opening shows when it is out; or it bolts onto the outside (an\n   air filter, a cable manager, a bezel), so a `placement`, painting over the\n   panel. Getting this wrong is visible: a non-rectangular part in a bay leaves\n   the bay's opening showing around it.\n4. **An indicator declares what it belongs to**: `{id: led-p1, ref:\n   std/led-arrow@1, for: port-1, group: sfp28-leds}`. Never rely on naming.\n\n   **A light whose colour the user chooses** (per port, VLAN or speed, from a\n   controller) is marked `programmable: true` on the lamps' group, or on one\n   placement, which wins over its group's and may say `false`. Put the maker's\n   own name for the feature, for example Ubiquiti's Etherlighting, in\n   `programmable-note`, as text only: the mark says the colour is the user's,\n   not which colours there are, and a figure is never put in the note. The build\n   draws a neutral ring round the port the lamp's `for` names, and the device\n   index and the DCIM export say the device's ports light up, so nothing else is\n   stated at device level. Use it only where the maker's documents say the\n   colour is user-set, and draw the ring only if the maker's figure shows a\n   light around or beside the port: the mark on a lamp the figure does not show\n   is a claim the figure does not support.\n5. **Every placement and bay carries `group:` and `rel-pos:`**, and every group\n   is declared under top-level `groups:` with its `term` (the vendor's word:\n   Port, Slot, Bay), its `role` and `index-origin`. That is what gives the tree,\n   the exporter and any DCIM their numbering.\n\n   `role:` is the one thing the drawing cannot work out for itself. A PSU bay,\n   a fan bay and a line-card bay are all the same hole with a module in it, so\n   nothing reading the compiled SVG can tell which is why the box exists and\n   which two keep it alive. `traffic` is the work the box is bought to do;\n   `fabric` is the cell or chassis interconnect of a distributed chassis (the\n   ports only; a fabric card is still `service`);\n   `management` is how you reach and discipline it (OOB, console, craft,\n   timing); `service` is what keeps it running (PSUs, fans, filters);\n   `indicator` is what you read; `furniture` is what you neither connect to nor\n   read; `stack-control` is the control and sync links between the units of a\n   stack, never user traffic (the stack's data ports stay `traffic`).\n   A group's `role` is the one thing a consumer may rely on; the group's name\n   promises nothing. L37 warns at `modelled` and fails at `verified`.\n\n   Declare a group when you populate it, not before. One group per port\n   family, named for the family: `sfp28`, `qsfp28`, `qsfpdd-400g`, with the\n   speed appended where the media token alone does not fix it. Where one\n   family serves two roles on the same face, the role follows the speed:\n   `qsfpdd-400g-service` and `qsfpdd-400g-fabric`. Fabric port groups take the\n   suffix on every distributed-chassis box, even where nothing else on the face\n   shares the family, so the name reads the same wherever it appears. The block then\n   declares `attrs: {media, speed}` once (L22 checks that promise against the\n   members). A speed is the highest native rate the port runs at, spelled from\n   the closed set in `spec/schemas/speeds.yaml` (L110): a 10/100/1000 jack is\n   `1g`, not `1000base-t`. A USB port's generation is `usb: '3.0'`, not a speed.\n   Not `sfp-ports`, which names only the cage; not `row-top`, which\n   names only where it sits. If a block spans media because the vendor treats\n   it as one thing, a management cluster, a timing block, say so in `mixed:`\n   and name the job they do together (L23).\n   ESD jacks go in a group named `esd` (term `Point`, role `furniture`), not in\n   `grounding`: a wrist-strap point is not where the chassis is earthed, and\n   sharing a group with the studs gives two unlike things one numbering (L144).\n\n   **A card's ports take the card's groups.** A port on a module seated in a\n   bay (a routing engine's console, a line card's QSFP28) is not a device\n   placement, so the device's `groups:` cannot reach it. The component\n   declares its own `groups:` in the same shape (term, role, index-origin,\n   mixed, attrs, description) and each port part joins one with `group:`.\n   Group names are local to the component, and a device never overrides a\n   card's groups: the device bay keeps its own group (`re-slots`, role\n   `service`) and the card's ports keep theirs (`mgmt`, role `management`).\n   Wherever the card is drawn, at any depth, each grouped part carries what a\n   device placement in that group carries (`data-group`, `data-group-role`,\n   the group's attrs and description), with the part's own attrs winning, and\n   a cage in the group offers its seated optic the same attrs. L17, L22, L23\n   and L37 read component groups too, as warnings for now; once a component\n   declares any group, every port part on it should join one.\n6. **`rotate:` pivots a placement on its own pre-rotation centre**, so after\n   turning a part recompute `at`; the landed box is not where the unrotated one\n   sat. Look at the render. L39 compares the landed box with the hole; for a\n   part that composes its opening (a cage bezel around a `std/` core), it\n   compares that opening, not the part's whole footprint.\n7a. **Ports on an angled surface sit `on` a facet.** Some faceplates carry\n    their connectors on a housing or sawtooth angled off the panel. Declare\n    the surface once, as a relief feature with `facet: {deg, facing}`, and\n    declare its node in `elements` at its front-view footprint. Then give\n    each part on it `on: <node>`. Keep measuring `at` in front-view\n    millimetres. The part keeps its registry size, and the renderer\n    foreshortens it and builds it along the slope in 3D. Do not declare `out`\n    or a profile on the facet; it is derived (L117). An angle read off a 3D\n    figure is `estimated`. A sawtooth is two facets per tooth: the face the\n    port sits on and the return that closes the tooth back to the panel,\n    each its own node. A port's depth runs back along the slope, so without\n    the return, or at the wrong angle, the cage comes out of the tooth in\n    3D; that is a geometry error to fix, not something to hide. A surface set\n    into the plate, such as teeth behind a window or in a recess, is a sunk\n    facet: give it a negative `lift` (its root that far below the plate) and\n    declare the recess around it as a `pocket` at least that deep (L117).\n    When the windows are cut through a thin plate, write the pocket as\n    `{depth, wall}` with the plate's thickness as `wall` and fit the pocket to\n    the drawn windows: a cage near a window's end may then run back under the\n    plate's edge below the wall, and L117 refuses one that leaves the box above\n    it.\n7. **Cable management that is part of the product is declared, and drawn\n   where it is a part**: a lacer panel and its rings, a tray, a slack spool, a\n   bend-radius bracket. A ring declares where cables pass (`guide:` on its\n   contract, with its opening's `depth`, `sill` and `aperture.at`), a floor\n   declares where they lie (`tray:` on the part's contract, or `trays:` on\n   the view), and the tie slots cut in a plate are drawn as the plate they\n   are cut in and declared as the tray's `ties`. **Accessories added in the\n   field are not drawn**: loose ties, hook-and-loop straps, cord-retainer\n   bails. They are not panel facts. Note them in provenance instead.\n   (docs/cable-lay-design.md section 6.)\n8. **A row of indicators and buttons sharing one baseline on the real device is\n   modelled on one centreline.** A schematic's few-millimetre scatter is\n   noise. Record the deviation if you align them, and the drawing's scatter if\n   you do not; on some devices the stagger is real.\n9. **Every bay gets a `default:`, or it renders as a hole.** A chassis whose\n   bays name no occupant draws as an empty frame: nothing in it is clickable\n   or addressable, and the 3D viewer finds nothing to extrude. One chassis\n   family sat like that across 121 bays, while 104 components existed and were\n   never seated. Seat a cover where the vendor makes one and the real part\n   where it does not; an empty slot in a shipped router has a blank filler in\n   it, and power, fabric and fan bays are never empty in a working chassis. If\n   the vendor requires a filler and no component exists for it, that is a\n   missing component, not a missing decision: leave the default off and record\n   the sentence that says the filler is required.\n\n   **An opening for a module the library does not hold states its class.** A\n   chassis with an optional module window, a socket or an I/O bay has a fact\n   to state even with nothing to seat: what kind of module the opening takes.\n   Declare the bay with `interface:` set to a key registered in\n   `spec/schemas/connectors.yaml` whose note says what the opening takes and\n   cites the document, and give it neither `accepts` nor `default`. L6 does not\n   ask such a bay for a default while no part mates the key; the day a part\n   mates it, L6 asks again. The device type's export lists the bay with its\n   name and position and a description saying what it takes, and no port. A\n   `base` configuration states each such bay of a `traffic` group empty with\n   `''`, as it does any traffic bay. A new\n   key is a registry change: state it in the pull request as one. The gap that\n   names the missing module drawing stays.\n9a. **An open-frame chassis says so on the face: `open-frame: true`.** A\n    mid-plane chassis whose slots are two guide rails and nothing between them\n    is seen straight through wherever a slot is empty (the CommScope CH3000 is\n    the worked example in the library).\n    Left to itself, every empty bay compiles to a pocket as deep as its deepest\n    occupant, walls, floor and back, and the chassis reads in 3D as a row of\n    closed tubes. Declare `open-frame` on each face whose slots open into the\n    interior (front and rear for a mid-plane box): every bay on it becomes a\n    see-through mouth with no walls, a seated module is drawn over it, a pulled\n    one leaves the frame open, and the kit lines the inside of the box. If the\n    faceplates stand a gap apart that is clearance and not metal, give each bay\n    an `opening` of the full pitch so an empty span reads as one hole.\n10. **A carrier is a module with bays of its own.** A modular line card holding\n    adapters has those bays in its component contract, with `accepts` and a\n    `default` exactly as a chassis bay does. Check an occupant is actually\n    seatable before listing it. An occupant two slots wide, such as a\n    dual-slot PCIe card, says `slot-width: 2`, and only a bay whose `span`\n    names the bay it covers accepts it ([pcie-two-slot-bays-design.md](\n    pcie-two-slot-bays-design.md)). A device bay cannot span yet.\n11. **Read the guide's LED section for count and arrangement, and expect them\n    to differ per port family.** On one router the QSFP-DD ports carry a\n    stacked pair outside each block, the QSFP28 ports four above each column,\n    and the SFP28 ports one each.\n12. **Transcribe the spec table, into sections.** `attrs` is not a flat bag:\n    `physical / performance / power / thermal / environmental / platform /\n    features / management / compliance / lifecycle`, plus `other`. A key keeps\n    its own prefix (`power.power-max-w`, not `power.max-w`) because every attr\n    leaves the manifest as `data-<key>` on the SVG root, and keys are unique\n    across sections (L25). Do not restate what the structure already says:\n    `ports: 28` beside 28 placements is two sources for one fact, and the\n    prose one is the one no tool can use. `other` is for facts that fit no\n    section and it is counted (L24); use it honestly, not to avoid choosing.\n13. **Transcribe compliance, and do not tidy the wording.** `nebs: 'NEBS Level\n    3 (pre-test; certificate by request)'` is a materially different claim\n    from \"NEBS Level 3\", and shortening it would turn a hedge into a\n    certification.\n14. **Search for an end-of-life announcement.** Two minutes, and nearly always\n    public. Found: `lifecycle: {eol: announced, eol-announcement: <url>,\n    end-of-sale: ..., end-of-life: ...}`. Searched and found nothing:\n    `lifecycle: {eol: none-announced}`, because absent means nobody looked.\n\nOccupants (a transceiver in a cage) use `mate-to:` and carry no position of\ntheir own.\n\n**An occupant turns with its host, and may turn further on a seat that allows\nit.** A configuration's `occupants:` value can be a mapping, and its `turn:`\nis how far the occupant is turned on its seat, in degrees, relative to the\nseat: `occupants: {ground-stud-1: {ref: generic/ring-lug@1, turn: 90}}` leads\nthe lug's wire to the face's left on an upright stud. The turns a seat allows\nare its interface's `turns` in `spec/schemas/connectors.yaml`, narrowed by the\n`turns` on the part's presented connection point: a ground stud allows 0, 90,\n180 and 270, because the direction of a lug there is the installer's choice; a\nbarrier block's terminal screw allows 0 alone; a cage allows 0 alone. L146\nholds a `turn:` to the list and the build refuses any other. Leave `turn:` out\nand the build chooses: the wire goes down, then toward the nearer side edge of\nthe face, then the other side, then up, taking the first direction in which\nthe whole lug crosses no part, no bay and no other seat. Running past the edge\nof the face is allowed; a printed legend is avoided where a direction allows\nit. The choice is published per view as `seat-turns` in configs.json, and the\nexplorer seats by it. State a turn only where a source shows the installed\nlug (docs/connectors-dc-terminal-design.md, section 13.4).\n\nA placement that presents **more than one interface** says so with\n`interfaces:`. A Compact SFP (CSFP) cage is the case that needs it: the module\nfits a standard SFP cage and carries two independent BiDi fibre connections,\nso a 24-cage switch has 48 interfaces. They belong on the host cage, not the\noptic, because the switch's silicon has both whether or not a module is\nseated - `{ref: std/sfp-ganged@1, id: csfp-1-3, interfaces: [port-1, port-3]}`.\nThe DCIM export lists each interface and not the cage. The ids must be unique\nin the view and must not be a placement's or bay's id, and only a port can\npresent them (L105). Breakout is different and stays a description on one\ninterface: it is a mode a port is configured into, not two ports that always\nexist.\n\nA box that ships with its maker's own operating system says what that system\ncalls each port, in a top-level `interfaces:` block shaped like a\n[listing's](listing-a-nos.md):\n\n```yaml\ninterfaces:\n- {physical: 'port-{n}', name: 'Ethernet1/{n}', range: '1-54'}\n- {physical: mgmt-rj45, name: mgmt0}\n- {physical: mgmt-sfp, name: mgmt0}\n```\n\nThe hardware's own DCIM device type then names each interface by its rule, and\nby its faceplate id where no rule names it. Two connectors of one interface\ntake one name and export once. Cite where the names are stated, as for any\nother fact, and leave the block out where nothing states them. A name is what\na DCIM holds after import, so changing one is a major bump. A white box that\nruns other vendors' systems has no block; each NOS vendor's listing names its\nports.\n\nThe same rules also name a device's power outlets by their printed labels. A\nplacement id cannot spell `A1`, so a rack PDU maps each outlet to the label\nprinted beside it - `{physical: 'outlet-a{n}', name: 'A{n}', range: '1-7'}` -\nand the power outlet exports under that name. An outlet no rule names keeps its\nplacement id. The Eaton EVMI2130X is the worked example in the library.\n\nA line card says the same thing on a part: a cage part that presents two\ninterfaces carries `interfaces: [port-1, port-2]`, and the module type exports\nevery one of them. On a component, the ids must not be another part's,\nelement's or bay's id. L105 checks both. The worked example in the library is\nthe FELT-B, which numbers the ports of its 18 cages 1 to 36: a CSFP takes both\nports of a cage and an SFP only the odd one, and the module type exports 36.\n\n### Every port is usable\n\nA connector is a part that presents an interface, and the part that plugs into\nit is another part that names the same interface in `mates:`. Take a chassis\nground. `common/ground-stud@1` is class `ground` and presents `terminal-stud`.\nIts mate is `generic/ring-lug@1`, class `port` with `mates: terminal-stud`: the\nlug that clamps to the stud. The cable that joins them is a ground wire, a\ncable of media `ground` in the Rack Builder. The stud, the lug and the wire are\nthree things the library holds, so a modeller who lays a ground wire to the\nstud finds an end to land on at each side. A stud drawn as a grey circle in\n`panel.decor` is none of the three, and nothing can be laid to it.\n\nA new connector meets the rule in one of three ways:\n\n1. **Its mate is in the library.** Say nothing more; place the connector and\n   the check finds the mate.\n2. **The change adds the mate.** Draw it from a source. Where no source gives\n   its size, set `size-confidence: estimated` and write a `provenance` sentence\n   that names the drawing wanted, because a component has no `gaps` list to say\n   it in.\n3. **No mate can exist.** The part, or the interface's entry in\n   `spec/schemas/connectors.yaml`, or a pluggable family's rate in\n   `spec/schemas/pluggables.yaml`, says why in an `unmated:` sentence of at\n   least 40 characters. A sentence where a mate could exist is a gap, not a\n   sentence: it hides a missing part behind words, and it is a reviewer's call\n   to refuse it.\n\nA connector that cannot be modelled as a part in this change is not drawn as\ndecor to get past it. L197 warns on a decor `kind` that names a connector\n(`console-opening`, `earth-hole`, `inlet-housing`; the list is\n`spec/schemas/connector-decor-names.yaml`). The list is a floor of names, not a\nproof: decor kinds are free text, and a connector under another name passes it.\nA decor that is not a connector is renamed for what it is, `case-screw` and not\n`earth-screw`; a connector becomes a part.\n\n### Power figures\n\nEvery module you place or build gets its power figure, and the key says which\nway the power goes. Chassis power depends on what is in the chassis, so the\nfigure belongs on the module's contract: a module that **provides** power\n(`psu`, `power`) states `power-output-w`; a module that **consumes** it\n(`line-card`, `supervisor`, `fan`, `cooling`, `transceiver`) states\n`power-draw-max-w`, with `power-draw-typical-w` beside it where the vendor\ngives one. They are opposite signs of one unit and must never share a key.\nL28 is an error on the old `watts` and on device-level spellings used on a\nmodule. Numbers, not strings.\n\nVendors publish per-card power in the install or reference guide's\nspecifications appendix, not the datasheet. Such a table often gives one figure\nper card per ambient, and `power-draw-max-w` takes the highest. Find the\nambient before deciding a low figure is safe, because the spread can be most of\nthe figure.\n\n*Illustration, kept with its source because the numbers are the point.* The\nCisco ASR 9000 table gives the RSP-440 as 285 W at 25 C, 350 at 40 and 370 at\n55. The ASR 9912 fan tray in the same table is 290 W at 25 C and 1800 W at 55.\n\nIf no document you hold states it, write nothing and leave L27 standing. That\nwarning is the record that the figure is missing, and while it stands the\nchassis total is a floor rather than a total. An estimated figure is the same\nnumber minus the warning, and it will be summed by somebody who cannot see that\nyou guessed.\n\nCapture what a figure measures, not just its value. Three questions every time:\n**which measure** (typical, maximum; if unqualified, file it as `max` and say in\nprovenance that the vendor did not qualify it), **which scope** (card alone or\nwith its paired module, bare or configured chassis, at what ambient; use\n`power-envelope` on a device), and **which side of the meter** (a number under\n\"Power Consumption\" is not automatically consumption: one chassis datasheet\nprints 4000 W there, and its install guide shows that to be the AC input to\nprovision for a 3600 W load).\n\nWhen two documents give different numbers, work down this list and stop at the\nfirst that fits. Different measures (typical against maximum): record both.\nDifferent scopes: not comparable; the qualifier belongs with the figure. Same\nmeasure, same scope, different value: only now is it a conflict, recorded in\n`gaps:` as `reason: sources-disagree` with both figures and their sources.\nReaching for `sources-disagree` early manufactures a finding that is not there.\n\nTranscribe the vendor's chassis figure as the vendor's figure and do not\nreconcile it against your module total. Never add module draw to it, and do not\ntreat the total exceeding it as an error. They are two facts with two\nprovenances.\n\n### Every face\n\nModel six views, even where a face has no detail. Size them from the spec table\nso a rack elevation and the 3D box are right. A face with nothing documented on\nit says so in an `empty:` sentence that names what you searched; a missing view\nis indistinguishable from an unfinished one, and an empty view that states why\nis not. [deliberately-empty-faces.md](deliberately-empty-faces.md) is the\nreasoning.\n\n**Gate 4.** `lint.py` clean. Render both with and without silkscreen. Open the\nviewer: the tree reads chassis, then groups in tier order, every row `id -\nmodel`, indicators nested under what they indicate. Set `maturity: modelled`\nand lint again; L15 will tell you if the provenance is not good enough. Read\nthe capability level and its `blocked:` reason before calling it done. Lint\nafter every structural addition, not just at the end: rules see what is\ndeclared, so a collision is only visible once both sides exist. Adding the rear\nbays to one router immediately surfaced fifteen rivets sitting on the fan\nmodules.",
+   "instructions": "Now populate. Reuse before building.\n\n**Every port on a device must be usable: anything that takes a cable, cord,\nplug, lug or pluggable is modelled as a connector part, and the library holds\nsomething that plugs into it. The change that adds a connector adds its mate.\nIf no mate can exist, the connector says why in a sentence.** The worked\nexample and the three ways to meet it are under\n[Every port is usable](#every-port-is-usable), after the placements below;\nGate 4b checks it.\n\n1. **Search `library/components/` first.** `std/` and `common/` hold cages,\n   jacks, lamps, PSUs and fans that conform to registry standards. A port is\n   `std/sfp@1`, not a new rectangle. The\n   [components README](../library/components/README.md) says which namespace a\n   new part goes in and how it is named.\n2. **Build a new component only when nothing fits and you have a source for\n   its dimensions.** A new component with `estimated` size is a last resort and\n   must say so. Reuse applies inside a component too: a module's faceplate\n   carries standard hardware, an inlet, a jack, a lamp, and the component\n   composes those through `parts:` rather than redrawing them. A PSU here once\n   got a hand-drawn \"IEC C13\" that was not one; `std/c14-inlet` as a `parts:`\n   entry was both correct and shorter.\n3. **Bays are for things that seat into an opening; everything else is a\n   placement.** If the guide has a replacement procedure for it, it is a part,\n   not decoration, but that does not make it a bay. Ask how it is held on: it\n   slides into an opening (PSU, fan, line card), so a `bay` with `accepts:`,\n   whose dark opening shows when it is out; or it bolts onto the outside (an\n   air filter, a cable manager, a bezel), so a `placement`, painting over the\n   panel. Getting this wrong is visible: a non-rectangular part in a bay leaves\n   the bay's opening showing around it.\n4. **An indicator declares what it belongs to**: `{id: led-p1, ref:\n   std/led-arrow@1, for: port-1, group: sfp28-leds}`. Never rely on naming.\n\n   **A light whose colour the user chooses** (per port, VLAN or speed, from a\n   controller) is marked `programmable: true` on the lamps' group, or on one\n   placement, which wins over its group's and may say `false`. Put the maker's\n   own name for the feature, for example Ubiquiti's Etherlighting, in\n   `programmable-note`, as text only: the mark says the colour is the user's,\n   not which colours there are, and a figure is never put in the note. The build\n   draws a neutral ring round the port the lamp's `for` names, and the device\n   index and the DCIM export say the device's ports light up, so nothing else is\n   stated at device level. Use it only where the maker's documents say the\n   colour is user-set, and draw the ring only if the maker's figure shows a\n   light around or beside the port: the mark on a lamp the figure does not show\n   is a claim the figure does not support.\n5. **Every placement and bay carries `group:` and `rel-pos:`**, and every group\n   is declared under top-level `groups:` with its `term` (the vendor's word:\n   Port, Slot, Bay), its `role` and `index-origin`. That is what gives the tree,\n   the exporter and any DCIM their numbering.\n\n   `role:` is the one thing the drawing cannot work out for itself. A PSU bay,\n   a fan bay and a line-card bay are all the same hole with a module in it, so\n   nothing reading the compiled SVG can tell which is why the box exists and\n   which two keep it alive. `traffic` is the work the box is bought to do;\n   `fabric` is the cell or chassis interconnect of a distributed chassis (the\n   ports only; a fabric card is still `service`);\n   `management` is how you reach and discipline it (OOB, console, craft,\n   timing); `service` is what keeps it running (PSUs, fans, filters);\n   `indicator` is what you read; `furniture` is what you neither connect to nor\n   read; `stack-control` is the control and sync links between the units of a\n   stack, never user traffic (the stack's data ports stay `traffic`).\n   A group's `role` is the one thing a consumer may rely on; the group's name\n   promises nothing. L37 warns at `modelled` and fails at `verified`.\n\n   Declare a group when you populate it, not before. One group per port\n   family, named for the family: `sfp28`, `qsfp28`, `qsfpdd-400g`, with the\n   speed appended where the media token alone does not fix it. Where one\n   family serves two roles on the same face, the role follows the speed:\n   `qsfpdd-400g-service` and `qsfpdd-400g-fabric`. Fabric port groups take the\n   suffix on every distributed-chassis box, even where nothing else on the face\n   shares the family, so the name reads the same wherever it appears. The block then\n   declares `attrs: {media, speed}` once (L22 checks that promise against the\n   members). A speed is the highest native rate the port runs at, spelled from\n   the closed set in `spec/schemas/speeds.yaml` (L110): a 10/100/1000 jack is\n   `1g`, not `1000base-t`. A USB port's generation is `usb: '3.0'`, not a speed.\n   Not `sfp-ports`, which names only the cage; not `row-top`, which\n   names only where it sits. If a block spans media because the vendor treats\n   it as one thing, a management cluster, a timing block, say so in `mixed:`\n   and name the job they do together (L23).\n   ESD jacks go in a group named `esd` (term `Point`, role `furniture`), not in\n   `grounding`: a wrist-strap point is not where the chassis is earthed, and\n   sharing a group with the studs gives two unlike things one numbering (L144).\n\n   **A card's ports take the card's groups.** A port on a module seated in a\n   bay (a routing engine's console, a line card's QSFP28) is not a device\n   placement, so the device's `groups:` cannot reach it. The component\n   declares its own `groups:` in the same shape (term, role, index-origin,\n   mixed, attrs, description) and each port part joins one with `group:`.\n   Group names are local to the component, and a device never overrides a\n   card's groups: the device bay keeps its own group (`re-slots`, role\n   `service`) and the card's ports keep theirs (`mgmt`, role `management`).\n   Wherever the card is drawn, at any depth, each grouped part carries what a\n   device placement in that group carries (`data-group`, `data-group-role`,\n   the group's attrs and description), with the part's own attrs winning, and\n   a cage in the group offers its seated optic the same attrs. L17, L22, L23\n   and L37 read component groups too, as warnings for now; once a component\n   declares any group, every port part on it should join one.\n6. **`rotate:` pivots a placement on its own pre-rotation centre**, so after\n   turning a part recompute `at`; the landed box is not where the unrotated one\n   sat. Look at the render. L39 compares the landed box with the hole; for a\n   part that composes its opening (a cage bezel around a `std/` core), it\n   compares that opening, not the part's whole footprint.\n7a. **Ports on an angled surface sit `on` a facet.** Some faceplates carry\n    their connectors on a housing or sawtooth angled off the panel. Declare\n    the surface once, as a relief feature with `facet: {deg, facing}`, and\n    declare its node in `elements` at its front-view footprint. Then give\n    each part on it `on: <node>`. Keep measuring `at` in front-view\n    millimetres. The part keeps its registry size, and the renderer\n    foreshortens it and builds it along the slope in 3D. Do not declare `out`\n    or a profile on the facet; it is derived (L117). An angle read off a 3D\n    figure is `estimated`. A sawtooth is two facets per tooth: the face the\n    port sits on and the return that closes the tooth back to the panel,\n    each its own node. A port's depth runs back along the slope, so without\n    the return, or at the wrong angle, the cage comes out of the tooth in\n    3D; that is a geometry error to fix, not something to hide. A surface set\n    into the plate, such as teeth behind a window or in a recess, is a sunk\n    facet: give it a negative `lift` (its root that far below the plate) and\n    declare the recess around it as a `pocket` at least that deep (L117).\n    When the windows are cut through a thin plate, write the pocket as\n    `{depth, wall}` with the plate's thickness as `wall` and fit the pocket to\n    the drawn windows: a cage near a window's end may then run back under the\n    plate's edge below the wall, and L117 refuses one that leaves the box above\n    it.\n7. **Cable management that is part of the product is declared, and drawn\n   where it is a part**: a lacer panel and its rings, a tray, a slack spool, a\n   bend-radius bracket. A ring declares where cables pass (`guide:` on its\n   contract, with its opening's `depth`, `sill` and `aperture.at`), a floor\n   declares where they lie (`tray:` on the part's contract, or `trays:` on\n   the view), and the tie slots cut in a plate are drawn as the plate they\n   are cut in and declared as the tray's `ties`. **Accessories added in the\n   field are not drawn**: loose ties, hook-and-loop straps, cord-retainer\n   bails. They are not panel facts. Note them in provenance instead.\n   (docs/cable-lay-design.md section 6.)\n8. **A row of indicators and buttons sharing one baseline on the real device is\n   modelled on one centreline.** A schematic's few-millimetre scatter is\n   noise. Record the deviation if you align them, and the drawing's scatter if\n   you do not; on some devices the stagger is real.\n9. **Every bay gets a `default:`, or it renders as a hole.** A chassis whose\n   bays name no occupant draws as an empty frame: nothing in it is clickable\n   or addressable, and the 3D viewer finds nothing to extrude. One chassis\n   family sat like that across 121 bays, while 104 components existed and were\n   never seated. Seat a cover where the vendor makes one and the real part\n   where it does not; an empty slot in a shipped router has a blank filler in\n   it, and power, fabric and fan bays are never empty in a working chassis. If\n   the vendor requires a filler and no component exists for it, that is a\n   missing component, not a missing decision: leave the default off and record\n   the sentence that says the filler is required.\n\n   **An opening for a module the library does not hold states its class.** A\n   chassis with an optional module window, a socket or an I/O bay has a fact\n   to state even with nothing to seat: what kind of module the opening takes.\n   Declare the bay with `interface:` set to a key registered in\n   `spec/schemas/connectors.yaml` whose note says what the opening takes and\n   cites the document, and give it neither `accepts` nor `default`. L6 does not\n   ask such a bay for a default while no part mates the key; the day a part\n   mates it, L6 asks again. The device type's export lists the bay with its\n   name and position and a description saying what it takes, and no port. A\n   `base` configuration states each such bay of a `traffic` group empty with\n   `''`, as it does any traffic bay. A new\n   key is a registry change: state it in the pull request as one. The gap that\n   names the missing module drawing stays.\n9a. **An open-frame chassis says so on the face: `open-frame: true`.** A\n    mid-plane chassis whose slots are two guide rails and nothing between them\n    is seen straight through wherever a slot is empty (the CommScope CH3000 is\n    the worked example in the library).\n    Left to itself, every empty bay compiles to a pocket as deep as its deepest\n    occupant, walls, floor and back, and the chassis reads in 3D as a row of\n    closed tubes. Declare `open-frame` on each face whose slots open into the\n    interior (front and rear for a mid-plane box): every bay on it becomes a\n    see-through mouth with no walls, a seated module is drawn over it, a pulled\n    one leaves the frame open, and the kit lines the inside of the box. If the\n    faceplates stand a gap apart that is clearance and not metal, give each bay\n    an `opening` of the full pitch so an empty span reads as one hole.\n10. **A carrier is a module with bays of its own.** A modular line card holding\n    adapters has those bays in its component contract, with `accepts` and a\n    `default` exactly as a chassis bay does. Check an occupant is actually\n    seatable before listing it. An occupant two slots wide, such as a\n    dual-slot PCIe card, says `slot-width: 2`, and only a bay whose `span`\n    names the bay it covers accepts it ([pcie-two-slot-bays-design.md](\n    pcie-two-slot-bays-design.md)). A device bay cannot span yet.\n11. **Read the guide's LED section for count and arrangement, and expect them\n    to differ per port family.** On one router the QSFP-DD ports carry a\n    stacked pair outside each block, the QSFP28 ports four above each column,\n    and the SFP28 ports one each.\n12. **Transcribe the spec table, into sections.** `attrs` is not a flat bag:\n    `physical / performance / power / thermal / environmental / platform /\n    features / management / compliance / lifecycle`, plus `other`. A key keeps\n    its own prefix (`power.power-max-w`, not `power.max-w`) because every attr\n    leaves the manifest as `data-<key>` on the SVG root, and keys are unique\n    across sections (L25). Do not restate what the structure already says:\n    `ports: 28` beside 28 placements is two sources for one fact, and the\n    prose one is the one no tool can use. `other` is for facts that fit no\n    section and it is counted (L24); use it honestly, not to avoid choosing.\n13. **Transcribe compliance, and do not tidy the wording.** `nebs: 'NEBS Level\n    3 (pre-test; certificate by request)'` is a materially different claim\n    from \"NEBS Level 3\", and shortening it would turn a hedge into a\n    certification.\n14. **Search for an end-of-life announcement.** Two minutes, and nearly always\n    public. Found: `lifecycle: {eol: announced, eol-announcement: <url>,\n    end-of-sale: ..., end-of-life: ...}`. Searched and found nothing:\n    `lifecycle: {eol: none-announced}`, because absent means nobody looked.\n\nOccupants (a transceiver in a cage) use `mate-to:` and carry no position of\ntheir own.\n\n**An occupant turns with its host, and may turn further on a seat that allows\nit.** A configuration's `occupants:` value can be a mapping, and its `turn:`\nis how far the occupant is turned on its seat, in degrees, relative to the\nseat: `occupants: {ground-stud-1: {ref: generic/ring-lug@1, turn: 90}}` leads\nthe lug's wire to the face's left on an upright stud. The turns a seat allows\nare its interface's `turns` in `spec/schemas/connectors.yaml`, narrowed by the\n`turns` on the part's presented connection point: a ground stud allows 0, 90,\n180 and 270, because the direction of a lug there is the installer's choice; a\nbarrier block's terminal screw allows 0 alone; a cage allows 0 alone. L146\nholds a `turn:` to the list and the build refuses any other. Leave `turn:` out\nand the build chooses: the wire goes down, then toward the nearer side edge of\nthe face, then the other side, then up, taking the first direction in which\nthe whole lug crosses no part, no bay and no other seat. Running past the edge\nof the face is allowed; a printed legend is avoided where a direction allows\nit. The choice is published per view as `seat-turns` in configs.json, and the\nexplorer seats by it. State a turn only where a source shows the installed\nlug (docs/connectors-dc-terminal-design.md, section 13.4).\n\nA placement that presents **more than one interface** says so with\n`interfaces:`. A Compact SFP (CSFP) cage is the case that needs it: the module\nfits a standard SFP cage and carries two independent BiDi fibre connections,\nso a 24-cage switch has 48 interfaces. They belong on the host cage, not the\noptic, because the switch's silicon has both whether or not a module is\nseated - `{ref: std/sfp-ganged@1, id: csfp-1-3, interfaces: [port-1, port-3]}`.\nThe DCIM export lists each interface and not the cage. The ids must be unique\nin the view and must not be a placement's or bay's id, and only a port can\npresent them (L105). Breakout is different and stays a description on one\ninterface: it is a mode a port is configured into, not two ports that always\nexist.\n\nA box that ships with its maker's own operating system says what that system\ncalls each port, in a top-level `interfaces:` block shaped like a\n[listing's](listing-a-nos.md):\n\n```yaml\ninterfaces:\n- {physical: 'port-{n}', name: 'Ethernet1/{n}', range: '1-54'}\n- {physical: mgmt-rj45, name: mgmt0}\n- {physical: mgmt-sfp, name: mgmt0}\n```\n\nThe hardware's own DCIM device type then names each interface by its rule, and\nby its faceplate id where no rule names it. Two connectors of one interface\ntake one name and export once. Cite where the names are stated, as for any\nother fact, and leave the block out where nothing states them. A name is what\na DCIM holds after import, so changing one is a major bump. A white box that\nruns other vendors' systems has no block; each NOS vendor's listing names its\nports.\n\nThe same rules also name a device's power outlets by their printed labels. A\nplacement id cannot spell `A1`, so a rack PDU maps each outlet to the label\nprinted beside it - `{physical: 'outlet-a{n}', name: 'A{n}', range: '1-7'}` -\nand the power outlet exports under that name. An outlet no rule names keeps its\nplacement id. The Eaton EVMI2130X is the worked example in the library.\n\nA line card says the same thing on a part: a cage part that presents two\ninterfaces carries `interfaces: [port-1, port-2]`, and the module type exports\nevery one of them. On a component, the ids must not be another part's,\nelement's or bay's id. L105 checks both. The worked example in the library is\nthe FELT-B, which numbers the ports of its 18 cages 1 to 36: a CSFP takes both\nports of a cage and an SFP only the odd one, and the module type exports 36.\n\n### A part the library lacks: the side run\n\nThe parts check sorts a part the library does not hold into one of two groups.\nA `new-vendor-component` is a part only this vendor makes, such as its own power\nsupply. A `shared-candidate` stands in for a shared part or a standard the\nlibrary lacks (ADR 0003). Both are drawn parts in the vendor's namespace, held\nto the vendor component rules, and both are built the same way: in a **side\nrun**, a short run of stages inside the components stage.\n\n1. Start the run for the part by the ref the parts check wrote. The components\n   stage waits while the run is open.\n2. Build the part in its own two stages, the body and then the face. Each ends\n   in a stage review, as a stage of the device does.\n3. When the face is approved the work is back in the components stage. Place\n   the part by its ref like any library part. It travels with the proposal as\n   a contract and a skin.\n\nA shared candidate keeps its marks through the run. The person is told once\nthat it may be redrawn after the proposal is submitted.\n\nBuild one part at a time. A part started by mistake is dropped with its reason,\nand nothing of it stays in the proposal. Only the person reopens an approved\nstage of a part.\n\n#### The part's body\n\nThe body is the contract: what the part is, how large its face is, and where\nthat size was read. Nothing is drawn yet. The review shows the bare outline at\nits size, so a wrong size is caught before anything is drawn on it.\n\n1. **State the class.** It is one word from the closed list in\n   `spec/schemas/power-roles.yaml`: `port`, `psu`, `fan`, `led`, `blank` and\n   the rest. Do not invent one.\n2. **State the size of the face in millimetres, with its source.** Width and\n   height are the faceplate as it shows in the panel. Depth is how far the part\n   goes into the chassis. Read each from a dimensioned drawing or measure it on\n   the aligned figure. A size nobody states is `estimated` and says so.\n3. **Say whether it is placed or seated.** A part that bolts on or is punched\n   into the panel is a `component`. A part that slides into an opening and can\n   be swapped, a power supply or a fan tray, is a `module`.\n4. **Name each element a device or a person addresses.** An element is a box\n   inside the face with an id: the `opening` of a cage, a lamp, a latch. Every\n   element is drawn in the next stage under the same id.\n   The class `cutout` is for the opening a plug goes into, and an opening is\n   backed by a standard. So it belongs on a shared candidate the parts check\n   marked \"new standard needed\", where no standard exists yet. A vendor part\n   that carries a standard connector composes the library's part for it\n   (`parts:`), which is written in the contract by hand.\n5. **A receptacle names its `interface`.** Leave it out for a part nothing\n   plugs into. What an occupant `mates`, and the point it aligns on, is written\n   in the contract by hand.\n\nThe stage does not pass until the part states its class and size, the contract\nfits the schema, the class is a known one and the size has a source.\n\n#### The part's face\n\nThe face is the skin: what the part looks like from the front, drawn in\nmillimetres from its own top-left corner.\n\n1. **Draw what the source shows, in order from the back to the front.** The\n   body is already there as a plain plate. Add the recesses, the frames and\n   the lamps as shapes, each with an id.\n2. **Draw every element under its own id.** An element the contract names and\n   the skin does not draw fails the stage.\n3. **Print the words the part prints.** Printed text is kept apart from the\n   shapes, as the panel's silkscreen is. Spell a legend as the part prints it.\n4. **Do not draw a maker's logo.** A product name in plain text is fine.\n5. **Say so when the face is plain.** A blank filler has nothing on it. State\n   that with the reason, so an empty drawing is never taken for a finished one.\n\nColours are plain fills. A finish a buyer chooses is a field of the contract,\nnot a second skin, and it is written by hand after the run.\n\n### Every port is usable\n\nA connector is a part that presents an interface, and the part that plugs into\nit is another part that names the same interface in `mates:`. Take a chassis\nground. `common/ground-stud@1` is class `ground` and presents `terminal-stud`.\nIts mate is `generic/ring-lug@1`, class `port` with `mates: terminal-stud`: the\nlug that clamps to the stud. The cable that joins them is a ground wire, a\ncable of media `ground` in the Rack Builder. The stud, the lug and the wire are\nthree things the library holds, so a modeller who lays a ground wire to the\nstud finds an end to land on at each side. A stud drawn as a grey circle in\n`panel.decor` is none of the three, and nothing can be laid to it.\n\nA new connector meets the rule in one of three ways:\n\n1. **Its mate is in the library.** Say nothing more; place the connector and\n   the check finds the mate.\n2. **The change adds the mate.** Draw it from a source. Where no source gives\n   its size, set `size-confidence: estimated` and write a `provenance` sentence\n   that names the drawing wanted, because a component has no `gaps` list to say\n   it in.\n3. **No mate can exist.** The part, or the interface's entry in\n   `spec/schemas/connectors.yaml`, or a pluggable family's rate in\n   `spec/schemas/pluggables.yaml`, says why in an `unmated:` sentence of at\n   least 40 characters. A sentence where a mate could exist is a gap, not a\n   sentence: it hides a missing part behind words, and it is a reviewer's call\n   to refuse it.\n\nA connector that cannot be modelled as a part in this change is not drawn as\ndecor to get past it. L197 warns on a decor `kind` that names a connector\n(`console-opening`, `earth-hole`, `inlet-housing`; the list is\n`spec/schemas/connector-decor-names.yaml`). The list is a floor of names, not a\nproof: decor kinds are free text, and a connector under another name passes it.\nA decor that is not a connector is renamed for what it is, `case-screw` and not\n`earth-screw`; a connector becomes a part.\n\n### Power figures\n\nEvery module you place or build gets its power figure, and the key says which\nway the power goes. Chassis power depends on what is in the chassis, so the\nfigure belongs on the module's contract: a module that **provides** power\n(`psu`, `power`) states `power-output-w`; a module that **consumes** it\n(`line-card`, `supervisor`, `fan`, `cooling`, `transceiver`) states\n`power-draw-max-w`, with `power-draw-typical-w` beside it where the vendor\ngives one. They are opposite signs of one unit and must never share a key.\nL28 is an error on the old `watts` and on device-level spellings used on a\nmodule. Numbers, not strings.\n\nVendors publish per-card power in the install or reference guide's\nspecifications appendix, not the datasheet. Such a table often gives one figure\nper card per ambient, and `power-draw-max-w` takes the highest. Find the\nambient before deciding a low figure is safe, because the spread can be most of\nthe figure.\n\n*Illustration, kept with its source because the numbers are the point.* The\nCisco ASR 9000 table gives the RSP-440 as 285 W at 25 C, 350 at 40 and 370 at\n55. The ASR 9912 fan tray in the same table is 290 W at 25 C and 1800 W at 55.\n\nIf no document you hold states it, write nothing and leave L27 standing. That\nwarning is the record that the figure is missing, and while it stands the\nchassis total is a floor rather than a total. An estimated figure is the same\nnumber minus the warning, and it will be summed by somebody who cannot see that\nyou guessed.\n\nCapture what a figure measures, not just its value. Three questions every time:\n**which measure** (typical, maximum; if unqualified, file it as `max` and say in\nprovenance that the vendor did not qualify it), **which scope** (card alone or\nwith its paired module, bare or configured chassis, at what ambient; use\n`power-envelope` on a device), and **which side of the meter** (a number under\n\"Power Consumption\" is not automatically consumption: one chassis datasheet\nprints 4000 W there, and its install guide shows that to be the AC input to\nprovision for a 3600 W load).\n\nWhen two documents give different numbers, work down this list and stop at the\nfirst that fits. Different measures (typical against maximum): record both.\nDifferent scopes: not comparable; the qualifier belongs with the figure. Same\nmeasure, same scope, different value: only now is it a conflict, recorded in\n`gaps:` as `reason: sources-disagree` with both figures and their sources.\nReaching for `sources-disagree` early manufactures a finding that is not there.\n\nTranscribe the vendor's chassis figure as the vendor's figure and do not\nreconcile it against your module total. Never add module draw to it, and do not\ntreat the total exceeding it as an error. They are two facts with two\nprovenances.\n\n### Every face\n\nModel six views, even where a face has no detail. Size them from the spec table\nso a rack elevation and the 3D box are right. A face with nothing documented on\nit says so in an `empty:` sentence that names what you searched; a missing view\nis indistinguishable from an unfinished one, and an empty view that states why\nis not. [deliberately-empty-faces.md](deliberately-empty-faces.md) is the\nreasoning.\n\n**Gate 4.** `lint.py` clean. Render both with and without silkscreen. Open the\nviewer: the tree reads chassis, then groups in tier order, every row `id -\nmodel`, indicators nested under what they indicate. Set `maturity: modelled`\nand lint again; L15 will tell you if the provenance is not good enough. Read\nthe capability level and its `blocked:` reason before calling it done. Lint\nafter every structural addition, not just at the end: rules see what is\ndeclared, so a collision is only visible once both sides exist. Adding the rear\nbays to one router immediately surfaced fifteen rivets sitting on the fan\nmodules.",
    "tools": [
     {
      "name": "check_parts",
@@ -1375,32 +1375,19 @@
      }
     },
     {
-     "name": "add_candidate",
-     "description": "Hand in the contract and the skin of a shared candidate: a part the parts check answered as `shared-candidate`, built for this device in the vendor's namespace and marked for a maintainer. It is held to the vendor component rules. Calling it again with the same ref replaces both files.",
+     "name": "build_component",
+     "description": "Start the side run that builds a part the library lacks: a line the parts check answered as `new-vendor-component` or `shared-candidate`. The part is built in the vendor's namespace through stages of its own, its body and then its face, each with a stage review. This stage waits while the run is open. Once the part's last stage is approved the work is back here, and the part is placed like any other. Calling it for a part whose run was left unfinished goes back into that run.",
      "inputSchema": {
       "type": "object",
       "additionalProperties": false,
       "required": [
-       "ref",
-       "contract",
-       "skin"
+       "ref"
       ],
       "properties": {
        "ref": {
         "type": "string",
         "minLength": 1,
-        "description": "The candidate, exactly as the parts check wrote it: namespace/name@major."
-       },
-       "contract": {
-        "type": "string",
-        "minLength": 1,
-        "description": "The whole text of its contract.yaml."
-       },
-       "skin": {
-        "type": "string",
-        "minLength": 1,
-        "description": "The whole text of its default skin",
-        "an SVG.": null
+        "description": "The part, exactly as the parts check wrote it: namespace/name@major."
        }
       }
      }
@@ -1643,7 +1630,7 @@
     },
     {
      "id": "components-parts-checked",
-     "says": "Every part placed is one the parts check answered, and each shared candidate placed has its contract and skin.",
+     "says": "Every part placed is one the parts check answered, and each part the library lacks is built before it is placed.",
      "parts": [
       "checked"
      ]
@@ -1699,6 +1686,504 @@
      }
     ]
    }
+  }
+ ],
+ "side-runs": [
+  {
+   "id": "component",
+   "title": "A part the library lacks",
+   "opens": "build_component",
+   "stage": "components",
+   "stages": [
+    {
+     "id": "part-body",
+     "title": "The part's body",
+     "produces": "The contract of the part: its class, the size of its face with the source of that size, whether it is placed or seated, and each element a device addresses.",
+     "output": [
+      "contract.yaml"
+     ],
+     "guide": "The part's body",
+     "instructions": "The body is the contract: what the part is, how large its face is, and where\nthat size was read. Nothing is drawn yet. The review shows the bare outline at\nits size, so a wrong size is caught before anything is drawn on it.\n\n1. **State the class.** It is one word from the closed list in\n   `spec/schemas/power-roles.yaml`: `port`, `psu`, `fan`, `led`, `blank` and\n   the rest. Do not invent one.\n2. **State the size of the face in millimetres, with its source.** Width and\n   height are the faceplate as it shows in the panel. Depth is how far the part\n   goes into the chassis. Read each from a dimensioned drawing or measure it on\n   the aligned figure. A size nobody states is `estimated` and says so.\n3. **Say whether it is placed or seated.** A part that bolts on or is punched\n   into the panel is a `component`. A part that slides into an opening and can\n   be swapped, a power supply or a fan tray, is a `module`.\n4. **Name each element a device or a person addresses.** An element is a box\n   inside the face with an id: the `opening` of a cage, a lamp, a latch. Every\n   element is drawn in the next stage under the same id.\n   The class `cutout` is for the opening a plug goes into, and an opening is\n   backed by a standard. So it belongs on a shared candidate the parts check\n   marked \"new standard needed\", where no standard exists yet. A vendor part\n   that carries a standard connector composes the library's part for it\n   (`parts:`), which is written in the contract by hand.\n5. **A receptacle names its `interface`.** Leave it out for a part nothing\n   plugs into. What an occupant `mates`, and the point it aligns on, is written\n   in the contract by hand.\n\nThe stage does not pass until the part states its class and size, the contract\nfits the schema, the class is a known one and the size has a source.",
+     "tools": [
+      {
+       "name": "set_part_body",
+       "description": "State what the part is and how large its face is, in millimetres, with where the size was read. Each call replaces the last. The elements already named are kept.",
+       "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "class",
+         "w",
+         "h",
+         "description",
+         "source"
+        ],
+        "properties": {
+         "class": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the part is, one word from the closed list: port, psu, fan, led, blank, and the rest."
+         },
+         "w": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "The width of the face in mm."
+         },
+         "h": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "The height of the face in mm."
+         },
+         "d": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "How far the part goes into the chassis, in mm, where a source states it."
+         },
+         "description": {
+          "type": "string",
+          "minLength": 1,
+          "description": "What the part is",
+          "in a sentence.": null
+         },
+         "source": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Where the size was read: the document, its page and the figure or table."
+         },
+         "confidence": {
+          "type": "string",
+          "enum": [
+           "datasheet",
+           "drawing",
+           "measured",
+           "photo-measured",
+           "estimated"
+          ],
+          "description": "How the size is known. Left out, it is `datasheet`."
+         },
+         "kind": {
+          "type": "string",
+          "enum": [
+           "component",
+           "module"
+          ],
+          "description": "`module` for a part that seats in a bay and can be swapped. Left out, it is `component`, a part that is placed."
+         },
+         "interface": {
+          "type": "string",
+          "minLength": 1,
+          "description": "For a receptacle: the interface it presents, such as rj45 or iec-c14."
+         },
+         "attrs": {
+          "type": "object",
+          "description": "What the part states about itself, such as {media: osfp}."
+         },
+         "color": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The colour of the bare plate, as a hex colour. Left out, it is bare metal."
+         }
+        }
+       }
+      },
+      {
+       "name": "set_part_element",
+       "description": "Name a box inside the face that a device or a person addresses: the opening of a cage, a lamp, a latch. Calling it again with the same id replaces that element.",
+       "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "id",
+         "x",
+         "y",
+         "w",
+         "h"
+        ],
+        "properties": {
+         "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A name for the element: lower-case letters, digits and hyphens."
+         },
+         "x": {
+          "type": "number",
+          "description": "The element's left edge, in mm from the left of the part."
+         },
+         "y": {
+          "type": "number",
+          "description": "The element's top edge, in mm from the top of the part."
+         },
+         "w": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "The width in mm."
+         },
+         "h": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "The height in mm."
+         },
+         "class": {
+          "type": "string",
+          "minLength": 1,
+          "description": "`cutout` for an opening a plug goes into. Left out for any other element."
+         }
+        }
+       }
+      },
+      {
+       "name": "remove_part_elements",
+       "description": "Take the named elements out of the part.",
+       "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "ids"
+        ],
+        "properties": {
+         "ids": {
+          "type": "array",
+          "description": "The ids of the elements to remove."
+         }
+        }
+       }
+      },
+      {
+       "name": "drop_component",
+       "description": "Give up the part being built and go back to the stage that opened the run. Nothing of the part stays in the proposal. Use it for a part that was started by mistake.",
+       "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "reason"
+        ],
+        "properties": {
+         "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why the part is not built."
+         }
+        }
+       }
+      }
+     ],
+     "checks": [
+      {
+       "id": "part-stated",
+       "says": "The part states its class, the size of its face and where the size was read.",
+       "part": [
+        "stated"
+       ]
+      },
+      {
+       "id": "part-file",
+       "says": "The contract parses, fits the schema, every name in it is well formed, and it is not a shared part or one the library holds.",
+       "lint": [
+        "L0",
+        "L1",
+        "L2",
+        "shared",
+        "library-has",
+        "bad-path"
+       ]
+      },
+      {
+       "id": "part-class",
+       "says": "The class is one of the closed list.",
+       "lint": [
+        "L51"
+       ]
+      },
+      {
+       "id": "part-sourced",
+       "says": "The size says where it came from.",
+       "lint": [
+        "L92"
+       ]
+      },
+      {
+       "id": "part-backed",
+       "says": "An opening the part draws is backed by a standard, unless the parts check marked the part \"new standard needed\".",
+       "lint": [
+        "L26"
+       ],
+       "unless": "new-standard-needed"
+      }
+     ],
+     "review": {
+      "shows": [
+       {
+        "id": "part-outline",
+        "says": "The bare body of the part at its size, with each element in its place."
+       },
+       {
+        "id": "part-figures",
+        "says": "The class, the size and its source, and each element of the part."
+       }
+      ]
+     }
+    },
+    {
+     "id": "part-face",
+     "title": "The part's face",
+     "produces": "The skin of the part: what it looks like from the front, drawn in millimetres, with every element of the contract drawn under its id.",
+     "output": [
+      "skins/default.svg"
+     ],
+     "guide": "The part's face",
+     "instructions": "The face is the skin: what the part looks like from the front, drawn in\nmillimetres from its own top-left corner.\n\n1. **Draw what the source shows, in order from the back to the front.** The\n   body is already there as a plain plate. Add the recesses, the frames and\n   the lamps as shapes, each with an id.\n2. **Draw every element under its own id.** An element the contract names and\n   the skin does not draw fails the stage.\n3. **Print the words the part prints.** Printed text is kept apart from the\n   shapes, as the panel's silkscreen is. Spell a legend as the part prints it.\n4. **Do not draw a maker's logo.** A product name in plain text is fine.\n5. **Say so when the face is plain.** A blank filler has nothing on it. State\n   that with the reason, so an empty drawing is never taken for a finished one.\n\nColours are plain fills. A finish a buyer chooses is a field of the contract,\nnot a second skin, and it is written by hand after the run.",
+     "tools": [
+      {
+       "name": "draw_part_shape",
+       "description": "Draw one shape on the face of the part. Shapes are drawn in the order they were first made, the first at the back. Calling it again with the same id replaces that shape and keeps its place in the order. A shape with the id of an element is that element's drawing, and one with the id `body` replaces the plain plate.",
+       "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "id",
+         "shape",
+         "x",
+         "y"
+        ],
+        "properties": {
+         "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A name for the shape: lower-case letters, digits and hyphens."
+         },
+         "shape": {
+          "type": "string",
+          "enum": [
+           "rect",
+           "ellipse",
+           "path"
+          ],
+          "description": "A rectangle, an ellipse inside its box, or a path."
+         },
+         "x": {
+          "type": "number",
+          "description": "The left edge of the box, or the point a path is drawn from, in mm from the left of the part."
+         },
+         "y": {
+          "type": "number",
+          "description": "The top edge of the box, or the point a path is drawn from, in mm from the top of the part."
+         },
+         "w": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "The width of the box in mm. Not for a path."
+         },
+         "h": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "The height of the box in mm. Not for a path."
+         },
+         "rx": {
+          "type": "number",
+          "minimum": 0,
+          "description": "The corner radius of a rectangle in mm."
+         },
+         "path": {
+          "type": "string",
+          "minLength": 1,
+          "description": "For a path: SVG path data, in mm from the point `x`, `y`."
+         },
+         "fill": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The fill, as a hex colour, or `none`. Left out, it is `none` for a path and a dark grey for a box."
+         },
+         "stroke": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The colour of the outline, as a hex colour. Left out, there is none."
+         },
+         "width": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "The width of the outline in mm."
+         }
+        }
+       }
+      },
+      {
+       "name": "print_part_text",
+       "description": "Print words on the face of the part, spelled as the part prints them. Calling it again with the same id replaces that text.",
+       "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "id",
+         "text",
+         "x",
+         "y"
+        ],
+        "properties": {
+         "id": {
+          "type": "string",
+          "minLength": 1,
+          "description": "A name for the text: lower-case letters, digits and hyphens."
+         },
+         "text": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The words",
+          "spelled as the part prints them.": null
+         },
+         "x": {
+          "type": "number",
+          "description": "The anchor point",
+          "in mm from the left of the part.": null
+         },
+         "y": {
+          "type": "number",
+          "description": "The baseline",
+          "in mm from the top of the part.": null
+         },
+         "size": {
+          "type": "number",
+          "exclusiveMinimum": 0,
+          "description": "The type size in mm. Left out, it is 2."
+         },
+         "anchor": {
+          "type": "string",
+          "enum": [
+           "start",
+           "middle",
+           "end"
+          ],
+          "description": "Which point of the words sits at `x`. Left out, it is `middle`."
+         },
+         "rotate": {
+          "type": "number",
+          "description": "Degrees clockwise about the anchor."
+         },
+         "color": {
+          "type": "string",
+          "minLength": 1,
+          "description": "The colour of the ink, as a hex colour. Left out, it is white."
+         }
+        }
+       }
+      },
+      {
+       "name": "move_part_drawing",
+       "description": "Move the named shapes and texts together by millimetres, right and down. Use it when the person says something on the part is a little off.",
+       "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "ids"
+        ],
+        "properties": {
+         "ids": {
+          "type": "array",
+          "description": "The ids of the shapes and texts to move."
+         },
+         "dx": {
+          "type": "number",
+          "description": "Millimetres to the right. A negative number moves them left."
+         },
+         "dy": {
+          "type": "number",
+          "description": "Millimetres down. A negative number moves them up."
+         }
+        }
+       }
+      },
+      {
+       "name": "remove_part_drawing",
+       "description": "Take the named shapes and texts off the face of the part.",
+       "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "ids"
+        ],
+        "properties": {
+         "ids": {
+          "type": "array",
+          "description": "The ids of the shapes and texts to remove."
+         }
+        }
+       }
+      },
+      {
+       "name": "plain_part_face",
+       "description": "Say that the face of the part is a plain plate with nothing on it, and why. It is refused while something is drawn, and drawing something takes it back.",
+       "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "reason"
+        ],
+        "properties": {
+         "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "How the sources show the face is plain."
+         }
+        }
+       }
+      },
+      {
+       "name": "drop_component",
+       "description": "Give up the part being built and go back to the stage that opened the run. Nothing of the part stays in the proposal. Use it for a part that was started by mistake.",
+       "inputSchema": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+         "reason"
+        ],
+        "properties": {
+         "reason": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Why the part is not built."
+         }
+        }
+       }
+      }
+     ],
+     "checks": [
+      {
+       "id": "part-drawn",
+       "says": "Something is drawn on the face, or the part says its face is plain.",
+       "part": [
+        "drawn"
+       ]
+      },
+      {
+       "id": "part-skin",
+       "says": "The skin is the size the contract states, and draws every element the contract names.",
+       "lint": [
+        "L3",
+        "L4"
+       ]
+      },
+      {
+       "id": "part-print",
+       "says": "Printed text is kept apart from the shapes, and no logo is drawn.",
+       "lint": [
+        "L38",
+        "L172"
+       ]
+      }
+     ],
+     "review": {
+      "shows": [
+       {
+        "id": "part-drawing",
+        "says": "The part as it is drawn, at its size."
+       },
+       {
+        "id": "part-shapes",
+        "says": "Each shape and each text on the face, in drawing order."
+       }
+      ]
+     }
+    }
+   ]
   }
  ]
 }
