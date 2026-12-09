@@ -425,7 +425,10 @@ test('the one command starts Claude with the relay for this page\'s address, alr
     assert.deepEqual([bin, p], ['claude', '-p']);
     const at = flags.indexOf('--mcp-config');
     const config = JSON.parse(flags[at + 1]);
-    assert.deepEqual(config, JSON.parse(relayConfig(origin)), 'the relay is the one the Rack Builder names, at the vendored version');
+    const named = JSON.parse(relayConfig(origin));
+    // the relay starts on the port it last used unless told: the page dials one port, so the command names it
+    named.mcpServers.portrayal.args.push('--port', '9333');
+    assert.deepEqual(config, named, 'the relay is the one the Rack Builder names, at the vendored version, on the port the page dials');
     assert.ok(flags.includes('--strict-mcp-config'));
     assert.deepEqual(flags.slice(flags.indexOf('--allowedTools') + 1), ['mcp__portrayal'], 'only the page\'s tools run unasked');
     for (const said of ['wait_for_person', 'say', 'read_stage', 'submit_stage_for_review', 'webmcp_list_tools', `${origin}/add.html`]) {

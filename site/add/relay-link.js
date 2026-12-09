@@ -138,8 +138,13 @@ const PROMPT = (url, rules) => [
  *  connection gives its AI, from the stage definitions. */
 export function claudeCommand({origin, url, rules}) {
   if (!Array.isArray(rules) || !rules.length) throw new TypeError('claudeCommand: give rules, the stage definitions\' rules for an AI (session.rules().rules)');
-  const config = JSON.stringify(JSON.parse(relayConfig(origin)));
-  const server = Object.keys(JSON.parse(config).mcpServers)[0];
+  // The relay starts on the port it last used, which it keeps in a file, and
+  // only then on its default. The page dials one port, so the command names it:
+  // a relay left on another port by an earlier run was never found.
+  const entry = JSON.parse(relayConfig(origin));
+  const server = Object.keys(entry.mcpServers)[0];
+  entry.mcpServers[server].args.push('--port', new URL(RELAY_URL).port);
+  const config = JSON.stringify(entry);
   const line = `claude -p '${PROMPT(url, rules)}' --mcp-config '${config}' --strict-mcp-config --allowedTools mcp__${server}`;
   if (line.split("'").length !== 5) throw new Error('claudeCommand: the prompt, a rule or the address holds a single quote');
   return line;
