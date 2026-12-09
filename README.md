@@ -301,6 +301,6 @@ reports follow [SECURITY.md](SECURITY.md), never a public issue; conduct is
 Apache-2.0, as Portrayal is: see [LICENSE](LICENSE). [NOTICE](NOTICE) lists
 what is not this repository's own work: Portrayal's modules, drawings and
 exports (each set with Portrayal's NOTICE beside it), the third-party code
-bundled in `vendor/three/` and `vendor/mcp-b/` with their licences, and the
+bundled in `vendor/three/`, `vendor/mcp-b/` and `vendor/pdfjs/` with their licences, and the
 sponsor logos in `brand/sponsor/`, which are RocNet Supply's marks and not
 under the licence.

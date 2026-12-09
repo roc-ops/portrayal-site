@@ -1337,7 +1337,7 @@ KIT_NOT_DOCUMENTED_YET = {
     "redirects": "a part the library replaced (kit 0.32.0): the Explorer lens hands it on so a saved rack keeps a replaced holder; the page has no recipe for it yet",
     "rack/ports": "the ports of what is seated in a bay, read from the catalogue (kit 0.23.0); the rack modules use it, and no page here calls it yet",
     "rack/frames": "rack products applied to a frame (Portrayal #1131): frame.apply and frame.customise run it; the Rack Builder uses it, and no recipe on this page calls it yet",
-    "proposal": "a proposal checked with the library's own tools in the browser (Portrayal #1946): the Add a device page (add.html) calls it through site/add/kit.js; no kit recipe yet",
+    "proposal": "a proposal built in stages and checked with the library's own tools in the browser (Portrayal #1946, #1984): the Add a device page (add.html) calls it through site/add/kit.js; no kit recipe yet",
     "housing": "what a viewer needs to show a box that opens (a base and a lid), with no three.js and no DOM; viewer3d uses it, and no recipe calls it on its own",
     "rack/view/view": "the kit's rack view modules (rack/view/*) are exported by the kit but refresh-assets.sh copies only rack/*.js, so they are not vendored here and no page imports them; no recipe yet",
     "rack/view/elevation": "a rack view module, exported by the kit and not vendored here (see rack/view/view); no recipe yet",
@@ -1514,15 +1514,22 @@ check(all(isinstance(v, str) and len(v) > 10 for v in KIT_NOT_DOCUMENTED_YET.val
 
 # THE DOCS MENU: Schema and Using the kit, one menu, on every page with a nav.
 _DOCS_PAGES = ["index.html", "schema.html", "lint.html", "kit.html", "explorer.html", "components.html",
-               "annotate.html", "drawio.html", "exporter.html", "drawings.html", "rack.html"]
+               "annotate.html", "drawio.html", "exporter.html", "drawings.html", "rack.html",
+               "contribute.html", "entities.html", "facts.html", "add.html", "components/catalog.html"]
 for _p in _DOCS_PAGES:
     _t = (HERE / _p).read_text()
     _m = re.search(r'<details class="navmenu"[^>]*data-docs[^>]*>(.*?)</details>', _t, re.S)
-    _ok = bool(_m) and 'href="schema.html"' in _m.group(1) and 'href="kit.html"' in _m.group(1) \
-          and 'href="lint.html"' in _m.group(1) \
+    # the one page in a folder links its neighbours one level up
+    _up = "../" if "/" in _p else ""
+    _ok = bool(_m) and f'href="{_up}schema.html"' in _m.group(1) and f'href="{_up}kit.html"' in _m.group(1) \
+          and f'href="{_up}lint.html"' in _m.group(1) \
           and "<summary>Docs</summary>" in _m.group(1)
+    # ADD A DEVICE IS IN THE MENU ON EVERY PAGE (Portrayal #1998): the staged
+    # page is at add.html, and the Docs menu is where a visitor finds it.
+    check(bool(_m) and f'href="{_up}add.html"' in _m.group(1),
+          f"{_p}: the Docs menu links Add a device", f"no <a href=\"{_up}add.html\"> in the Docs menu")
     _nav = _t.split("</nav>")[0]
-    check(_ok and re.search(r'<a href="schema\.html"[^>]*>Schema</a>', _nav) is None,
+    check(_ok and re.search(r'<a href="(\.\./)?schema\.html"[^>]*>Schema</a>', _nav) is None,
           f"{_p}: the header has a Docs menu (Schema, Lint rules, Using the kit) in place of the Schema link",
           "no <details class=navmenu data-docs> with both links, or a bare Schema link left in the nav")
 
@@ -2074,7 +2081,7 @@ check(_wr["assets"].get("directory") == "./public" and re.search(r"^/public/$", 
 # NOTHING THAT IS NOT THE SITE: the root carries prototypes, harness pages,
 # check scripts, tools and design docs beside the pages.
 _PRIVATE = re.compile(r"^(prototypes|tests|tools|docs|hooks|upstream-work|coming-soon|publish|\.github|\.superpowers)/"
-                      r"|^[^/]+\.(py|sh|md|jsonc)$|^(marks-harness|viewer3d-harness|compare|schematic)\.html$")
+                      r"|^[^/]+\.(py|sh|md|jsonc)$|^(marks-harness|viewer3d-harness|underlay-harness|compare|schematic)\.html$")
 # A page's Markdown copy (index.md beside index.html) is the page, not a doc.
 _private = [d for d in _srv if _PRIVATE.search(d) and not (d.endswith(".md") and d[:-3] + ".html" in _srv)]
 check(not _private, "the build serves no prototype, harness, check script, tool or doc", f"{_private[:8]}")
@@ -3099,7 +3106,7 @@ _first_faults = [m for bad, m in [
                      "add the page to PAGES, or name it in _FIRST_NOT_SWEPT with the reason"),
     (_first_gone, f"{_first_gone} named in PAGES or _FIRST_NOT_SWEPT but not on disk: remove the name"),
     (_first_unread, f"{_first_unread} read as empty"),
-    (len(_first_read) != 21, f"{len(_first_read)} pages read, 21 expected: a page was added or removed - bump the count here"),
+    (len(_first_read) != 22, f"{len(_first_read)} pages read, 22 expected: a page was added or removed - bump the count here"),
     (_first_found != sorted(_FIRST_PAGES) or len(_first_found) != 9,
      f"the pages that open on a device are not the 9 named: new {sorted(set(_first_found) - set(_FIRST_PAGES))}, "
      f"gone {sorted(set(_FIRST_PAGES) - set(_first_found))}. A new page: have it ask site/featured.js, add it to "

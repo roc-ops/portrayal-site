@@ -48,6 +48,7 @@ import sys
 import tempfile
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 import zipfile
 import xml.etree.ElementTree as ET
@@ -61,7 +62,7 @@ PAGES = ["index.html", "explorer.html", "annotate.html", "components.html",
          "compare.html", "drawings.html", "drawio.html", "exporter.html",
          "schema.html", "lint.html", "entities.html", "kit.html", "schematic.html", "marks-harness.html",
          "viewer3d-harness.html", "rack.html", "contribute.html",
-         "components/catalog.html", "facts.html", "add.html"]
+         "components/catalog.html", "facts.html", "add.html", "underlay-harness.html"]
 
 # REQUESTS THAT ARE MEANT TO MISS. compare.html overlays a photograph on a
 # drawing and asks for one per view; this repository has never shipped any, and
@@ -2778,7 +2779,7 @@ def check_kit_no_webgl(page, base):
 
 DOCS_PAGES = ["index.html", "schema.html", "lint.html", "kit.html", "explorer.html", "components.html",
               "annotate.html", "drawio.html", "exporter.html", "drawings.html",
-              "contribute.html"]
+              "contribute.html", "add.html"]
 
 
 # EVERY FACE RESOLVES (Portrayal #670). Each distinct drawing is written once,
@@ -3015,7 +3016,7 @@ def check_docs_menu(page, base):
             bad.append(f"{name}: the Docs label is {off:.1f}px off its neighbors' baseline")
         page.click(f"{d} > summary")
         links = page.eval_on_selector_all(f"{d}[open] .navmenu-items a", "as => as.map(a => a.getAttribute('href'))")
-        if links != ["schema.html", "lint.html", "kit.html", "contribute.html"]:
+        if links != ["schema.html", "lint.html", "kit.html", "add.html", "contribute.html"]:
             bad.append(f"{name}: the open Docs menu offers {links}")
         page.keyboard.press("Escape")
         if page.evaluate(f"!!document.querySelector('{d}').open"):
@@ -3470,849 +3471,1742 @@ def check_lint_page(page, base):
     return bad
 
 
-# THE ADD A DEVICE PAGE's FIXTURES (tests/add/fixtures/). The near-identical
-# ones are not files: each is its original with one change, made here, so the
-# change is in view. {path: (original, old, new)}; `old` must occur once.
-ADD_FIXTURES = HERE / "tests" / "add" / "fixtures"
-_ADD_DERIVED = {
-    # one jack the library does not have, on line 443
-    "missing-component/device.yaml": ("all-in-library/device.yaml",
-                                      "{ref: common/rj45-ganged-eth@1, id: port-0,", "{ref: common/no-such-jack@1, id: port-0,"),
-    # the 24-jack block's ref, to a part the library does not have (line 112)
-    "layout/bad-ref.yaml": ("layout/layout.yaml",
-                            "          ref: common/rj45-ganged-eth@1\n", "          ref: common/no-such-jack@1\n"),
-    # the block's ref left out, so the layout cannot expand
-    "layout/no-ref.yaml": ("layout/layout.yaml", "          ref: common/rj45-ganged-eth@1\n", ""),
-}
+# THE SOURCE UNDERLAY (Portrayal #1987): a visitor's PDF or image, opened in
+# the browser, scaled to millimetres and drawn with a grid. underlay-harness.html
+# is the bare page for it; the calls an agent will make are made here by
+# page.evaluate, and nothing is dragged.
+#
+# THE FIXTURES ARE MADE HERE, not tracked, and their geometry is the oracle: a
+# 438.4 x 43.1 mm panel drawn at half size on a landscape Letter page, dark, with
+# a white 100 x 20 mm window 50 mm in and 10 mm down. At 600 dpi a point is
+# 600/72 px, so where every edge must land is arithmetic on the PDF's own
+# numbers, and the check reads the rendered pixels there before it trusts a
+# scale fitted on them. The image is a face 440 x 87 mm photographed 8% short.
+_UL_K = 72 / 25.4 * 0.5          # points per millimetre of the device, at half size
+_UL_X, _UL_TOP = 60.0, 200.0     # the panel's top-left on the page, in points from the page's top-left
 
 
-def add_fixture(path):
-    """The text of tests/add/fixtures/<path>, derived when it is a variant."""
-    if path in _ADD_DERIVED:
-        src, old, new = _ADD_DERIVED[path]
-        text = (ADD_FIXTURES / src).read_text()
-        if text.count(old) != 1:
-            raise AssertionError(f"fixture {path}: {old!r} is in {src} {text.count(old)} times, not once")
-        return text.replace(old, new)
-    return (ADD_FIXTURES / path).read_text()
+def underlay_pdf():
+    def rect(x_mm, y_mm, w_mm, h_mm):       # PDF y runs up from the bottom of a 612 pt page
+        x, top, w, h = _UL_X + x_mm * _UL_K, _UL_TOP + y_mm * _UL_K, w_mm * _UL_K, h_mm * _UL_K
+        return f"{x:.3f} {612 - top - h:.3f} {w:.3f} {h:.3f} re f"
+    stream = f"0.2 g {rect(0, 0, 438.4, 43.1)} 1 g {rect(50, 10, 100, 20)}".encode()
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R 5 0 R] /Count 2 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 792 612] /Contents 4 0 R >>",
+            b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 792 612] >>"]
+    out, at = b"%PDF-1.4\n", []
+    for n, body in enumerate(objs, 1):
+        at.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (n, body)
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    out += b"".join(b"%010d 00000 n \n" % a for a in at)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+    return out
 
 
-# THE ADD A DEVICE PAGE (Portrayal #1948), smoke: load /add, paste the
-# all-in-library fixture (tests/add/fixtures/, a modelled device from
-# Portrayal's library) into the device box, and see the library's own lint
-# results for it: a group for that file by box, each finding with its rule,
-# meaning and line, the skipped rules with L53 among them, the library's date
-# and commit as the vendored bundle states them, and the "PROPOSAL, not
-# reviewed" band. Then the same device with one component the library does not
-# have: an L5 error on that line, and "Copy errors for the assistant" puts it on
-# the clipboard under the block's opening words. The lint itself is the kit's,
-# run in Pyodide (from its CDN) over assets/dist/proposal/; this holds that the
-# page shows what it returns, and that it really ran.
-@extra("add.html lints a pasted device.yaml with the library's lint, shows results by box, and copies the errors")
-def check_add_page(page, base):
+def underlay_png():
+    import struct
+    import zlib
+    w, h = 1000, 300                          # the face is the dark box from (60, 70) to (940, 230)
+    row = lambda y: b"\x00" + bytes(40 if 60 <= x < 940 and 70 <= y < 230 else 255 for x in range(w))
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 0, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(b"".join(row(y) for y in range(h)))) + chunk(b"IEND", b""))
+
+
+@extra("underlay-harness.html opens a PDF page and an image in the browser, scales the figure to millimetres by calls, proves the scale, and sends the file nowhere")
+def check_add_underlay(page, base):
     bad = []
-    page.on("pageerror", lambda e: bad.append(f"add: uncaught {e}"))
-    lib = json.loads((HERE / "assets" / "dist" / "proposal" / "library.json").read_text())
-    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
-    page.set_viewport_size({"width": 1280, "height": 900})
-    page.goto(f"{base}/add.html", wait_until="load")
-    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
-    if page.is_visible("#addResults"):
-        bad.append("add: results show before anything is pasted")
-
-    def paste(name):
-        page.fill("#deviceBox", add_fixture(f"{name}/device.yaml"))
-        try:
-            page.wait_for_selector("#addResults[data-checked]", timeout=READY_MS)
-        except Exception:
-            return f"add: no results after pasting the {name} fixture: {page.text_content('#addStatus')!r}"
-        return None
-
-    def shown():
-        return page.evaluate("""() => ({
-            groups: [...document.querySelectorAll('#addProblems .add-group')].map(g => ({
-                box: g.dataset.box, path: g.dataset.path,
-                rows: [...g.querySelectorAll('.add-problem')].map(r => ({
-                    sev: r.dataset.severity, rule: r.querySelector('.add-rule')?.textContent,
-                    line: r.querySelector('.add-line')?.textContent,
-                    meaning: r.querySelector('.add-meaning')?.textContent })) })),
-            clean: !!document.querySelector('#addProblems .add-clean'),
-            skipped: [...document.querySelectorAll('#addSkipped [data-rule]')].map(n => n.dataset.rule),
-            library: document.getElementById('addLibrary')?.textContent ?? '',
-            band: document.getElementById('addBand')?.textContent ?? '',
-            bandShown: !!document.getElementById('addBand')?.checkVisibility(),
-            copyOff: !!document.getElementById('addCopy')?.disabled,
-            shown: !!document.getElementById('addResults')?.checkVisibility() })""")
-
-    miss = paste("all-in-library")
-    if miss:
-        return bad + [miss]
-    got = shown()
-    if not got["shown"]:
-        bad.append("add: the results are not visible")
-    rows = [r for g in got["groups"] for r in g["rows"]]
-    if not rows and not got["clean"]:
-        bad.append("add: neither findings nor 'no problems' for the all-in-library fixture")
-    if rows and got["groups"][0]["box"] == "device" and got["groups"][0]["path"] != "juniper/ex3300-24t/device.yaml":
-        bad.append(f"add: the device box's file is {got['groups'][0]['path']!r}")
-    errs = [r for r in rows if r["sev"] == "error"]
-    if errs:
-        bad.append(f"add: the all-in-library fixture has errors: {errs[:3]}")
-    for g in got["groups"]:
-        sevs = [r["sev"] for r in g["rows"]]
-        if sevs != sorted(sevs, key=lambda v: v != "error"):
-            bad.append(f"add: warnings before errors in {g['path']}: {sevs}")
-    for r in rows:
-        if not (re.fullmatch(r"L\d+", r["rule"] or "") and r["meaning"] and r["line"]):
-            bad.append(f"add: a finding without a lint rule, meaning or line: {r}")
-    if "L53" not in got["skipped"]:
-        bad.append(f"add: the skipped rules {got['skipped']} do not list the lock check L53")
-    if lib["date"] not in got["library"] or lib["commit"] not in got["library"]:
-        bad.append(f"add: the library line {got['library']!r} does not name {lib['date']} and {lib['commit']}")
-    if "PROPOSAL, not reviewed" not in got["band"] or not got["bandShown"]:
-        bad.append(f"add: no visible 'PROPOSAL, not reviewed' band: {got['band']!r}")
-
-    miss = paste("missing-component")
-    if miss:
-        return bad + [miss]
-    got = shown()
-    dev = next((g for g in got["groups"] if g["box"] == "device"), None)
-    l5 = [r for r in (dev or {}).get("rows", []) if r["rule"] == "L5" and r["sev"] == "error"]
-    if not l5 or l5[0]["line"] != "line 443":
-        bad.append(f"add: no L5 error at line 443 for common/no-such-jack@1: {(dev or {}).get('rows', [])[:4]}")
-    if dev and dev["rows"] and dev["rows"][0]["sev"] != "error":
-        bad.append("add: the device box's first finding is not an error")
-    if got["copyOff"]:
-        return bad + ["add: 'Copy errors for the assistant' is disabled with an error on the page"]
-    page.click("#addCopy")
-    try:
-        page.wait_for_function("document.getElementById('addCopyNote').textContent.startsWith('Copied')", timeout=5000)
-        clip = page.evaluate("navigator.clipboard.readText()")
-    except Exception:
-        return bad + [f"add: copying said {page.text_content('#addCopyNote')!r}"]
-    if not clip.startswith("Fix these and send each file again as its own block"):
-        bad.append(f"add: the copied block begins {clip[:60]!r}")
-    if "device box, juniper/ex3300-24t/device.yaml, line 443: L5" not in clip:
-        bad.append(f"add: the copied block does not carry the L5 on line 443: {clip[:300]!r}")
-    return bad
-
-
-# THE PARTS PANEL ON /add (Portrayal #1951): paste a parts list and see the
-# kit's parts answer laid out - the count per group, each line's group and
-# what to do (write a ref, choose from the photo, pick from a list), the STOP
-# when the answer is blocked, and the flags that do not stop it. The fixture
-# has a line of every kind; its answer is the kit's partsCheck over the
-# vendored index (tests/add/parts.test.mjs holds the same answer under Node).
-@extra("add.html's parts panel shows the parts answer: counts per group, each line, pick lists and the stop")
-def check_add_parts(page, base):
-    bad = []
-    page.on("pageerror", lambda e: bad.append(f"parts: uncaught {e}"))
-    fixtures = ADD_FIXTURES / "parts"
-    page.set_viewport_size({"width": 1280, "height": 900})
-    page.goto(f"{base}/add.html", wait_until="load")
-    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
-    if page.is_visible("#partsResults"):
-        bad.append("parts: an answer shows before a parts list is pasted")
-
-    def paste(name):
-        page.fill("#partsBox", (fixtures / name).read_text())
-        page.wait_for_selector("#partsResults[data-checked]", timeout=READY_MS)
-        return page.evaluate("""() => ({
-            counts: Object.fromEntries([...document.querySelectorAll('#partsCounts [data-group]')]
-                .map(n => [n.dataset.group, +n.querySelector('.parts-count').textContent])),
-            lines: Object.fromEntries([...document.querySelectorAll('#partsLines .parts-line')].map(n => [n.dataset.n, {
-                group: n.dataset.group, blocking: n.dataset.blocking === 'true',
-                advice: n.querySelector('.parts-advice')?.textContent ?? '',
-                picks: [...n.querySelectorAll('.parts-pick')].map(p => p.textContent) }])),
-            stop: document.getElementById('partsStop')?.checkVisibility() ? document.getElementById('partsStop').textContent : '',
-            flags: [...document.querySelectorAll('#partsFlags li')].map(n => n.textContent) })""")
-
-    got = paste("every-group.txt")
-    want = {"in-library": 2, "new-vendor-component": 1, "new-shared-component": 2, "unsure": 1}
-    if got["counts"] != want:
-        bad.append(f"parts: counts {got['counts']}, want {want}")
-    lines = got["lines"]
-    expect = {"3": "in-library", "4": "in-library", "5": "new-vendor-component", "6": "new-shared-component",
-              "7": "unsure", "8": "new-shared-component"}
-    for n, g in expect.items():
-        if lines.get(n, {}).get("group") != g:
-            bad.append(f"parts: line {n} is {lines.get(n, {}).get('group')!r}, want {g}")
-    if not lines.get("3", {}).get("advice", "").startswith("Write std/rj45-ganged@"):
-        bad.append(f"parts: line 3 says {lines.get('3', {}).get('advice')!r}")
-    if "Choose from the photo" not in lines.get("4", {}).get("advice", ""):
-        bad.append(f"parts: the port with no form says {lines.get('4', {}).get('advice')!r}")
-    if len(lines.get("7", {}).get("picks", [])) < 2:
-        bad.append(f"parts: the unsure line has no pick list: {lines.get('7')}")
-    if not (lines.get("6", {}).get("blocking") and lines.get("8", {}).get("blocking")):
-        bad.append("parts: the new shared part and the new standard are not marked blocking")
-    if not got["stop"].startswith("Stop:") or "osfp-xd" not in got["stop"]:
-        bad.append(f"parts: the blocked answer's stop reads {got['stop']!r}")
-    if not any("acme-networks" in f for f in got["flags"]):
-        bad.append(f"parts: the unknown vendor is not flagged: {got['flags']}")
-
-    got = paste("all-in-library.txt")
-    if got["stop"]:
-        bad.append(f"parts: an all-in-library list shows a stop: {got['stop']!r}")
-    if got["counts"].get("in-library") != 3 or sum(got["counts"].values()) != 3:
-        bad.append(f"parts: the all-in-library counts are {got['counts']}")
-    return bad
-
-
-@extra("add.html takes a layout.yaml in the device box: shows the device.yaml it became beside it, and points findings back at the layout")
-def check_add_layout(page, base):
-    bad = []
-    page.on("pageerror", lambda e: bad.append(f"layout: uncaught {e}"))
-    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
-    page.set_viewport_size({"width": 1280, "height": 900})
-    page.goto(f"{base}/add.html", wait_until="load")
-    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
-    if page.is_visible("#addExpanded"):
-        bad.append("layout: an expanded device.yaml shows before anything is pasted")
-
-    def paste(path):
-        page.fill("#deviceBox", add_fixture(path))
-        try:
-            page.wait_for_selector("#addResults[data-checked]", timeout=READY_MS)
-        except Exception:
-            return f"layout: no results after pasting {path}: {page.text_content('#addStatus')!r}"
-        return None
-
-    def shown():
-        return page.evaluate("""() => {
-            const vis = id => !!document.getElementById(id)?.checkVisibility();
-            const r = id => document.getElementById(id)?.getBoundingClientRect();
-            const box = r('deviceDrop'), exp = r('addExpanded');
-            return {
-              name: document.getElementById('deviceBoxName')?.textContent ?? '',
-              path: document.getElementById('devicePath')?.textContent ?? '',
-              expanded: vis('addExpanded'),
-              beside: !!(box && exp && exp.left >= box.right - 1 && exp.top < box.bottom && box.top < exp.bottom),
-              expandedPath: document.getElementById('addExpandedPath')?.textContent ?? '',
-              ports: [...document.querySelectorAll('#addExpandedText li')].filter(li => /ref: common[/]rj45-ganged-eth@1, id: port-\\d+/.test(li.textContent)).length,
-              marks: Object.fromEntries([...document.querySelectorAll('#addExpandedText li[data-mark]')].map(li => [li.dataset.line, li.dataset.mark])),
-              groups: [...document.querySelectorAll('#addProblems .add-group')].map(g => ({
-                box: g.dataset.box, path: g.dataset.path,
-                rows: [...g.querySelectorAll('.add-problem')].map(row => ({
-                  sev: row.dataset.severity, rule: row.querySelector('.add-rule')?.textContent,
-                  line: row.querySelector('.add-line')?.textContent,
-                  count: row.querySelector('.add-count')?.textContent ?? null,
-                  became: row.querySelector('.add-became')?.textContent ?? null,
-                  href: row.querySelector('.add-became')?.getAttribute('href') ?? null })) })),
-            };
-        }""")
-
-    lp, dp = "example/layout-switch/layout.yaml", "example/layout-switch/device.yaml"
-    miss = paste("layout/layout.yaml")
-    if miss:
-        return bad + [miss]
-    got = shown()
-    if got["name"] != "Layout" or got["path"] != lp:
-        bad.append(f"layout: the device box reads {got['name']!r} {got['path']!r}, not Layout {lp}")
-    if not got["expanded"]:
-        return bad + ["layout: no expanded device.yaml shown for a layout that expands"]
-    if not got["beside"]:
-        bad.append("layout: the expanded device.yaml is not beside the layout at 1280 px")
-    if got["expandedPath"] != dp:
-        bad.append(f"layout: the expanded file is {got['expandedPath']!r}, not {dp}")
-    if got["ports"] != 24:
-        bad.append(f"layout: the expanded device.yaml places {got['ports']} ports from the 24-jack block")
-    rows = [r for g in got["groups"] for r in g["rows"]]
-    if any(r["sev"] == "error" for r in rows):
-        bad.append(f"layout: the clean layout fixture has errors: {[r for r in rows if r['sev'] == 'error'][:3]}")
-    l39 = [r for g in got["groups"] if g["box"] == "layout" and g["path"] == lp for r in g["rows"]
-           if r["rule"] == "L39" and r["line"] == "line 126"]
-    if not l39 or l39[0]["became"] != "device.yaml line 150" or l39[0]["href"] != "#expanded-L150":
-        bad.append(f"layout: the L39 warning at layout line 126 does not point at device.yaml line 150: {l39[:1]}")
-    if got["marks"].get("150") != "warning":
-        bad.append(f"layout: expanded line 150 is not marked a warning: {got['marks']}")
-
-    miss = paste("layout/bad-ref.yaml")
-    if miss:
-        return bad + [miss]
-    got = shown()
-    l5 = [r for g in got["groups"] if g["box"] == "layout" for r in g["rows"] if r["rule"] == "L5" and r["sev"] == "error"]
-    # One bad ref in the 24-jack block is ONE finding, folded by the kit
-    # (Portrayal cc604c0ef): count 24, every place in expandedAll.
-    if len(l5) != 1 or l5[0]["line"] != "line 111" or l5[0]["count"] != "×24" or l5[0]["became"] != "device.yaml line 101":
-        bad.append(f"layout: the bad ref is not one L5 error ×24 at layout line 111, first at device.yaml line 101: {l5[:2]}")
-    if any(got["marks"].get(str(n)) != "error" for n in range(101, 125)):
-        bad.append(f"layout: expanded lines 101-124 are not all marked errors: {dict(list(got['marks'].items())[:4])}")
-    page.click("#addCopy")
-    try:
-        page.wait_for_function("document.getElementById('addCopyNote').textContent.startsWith('Copied')", timeout=5000)
-        clip = page.evaluate("navigator.clipboard.readText()")
-    except Exception:
-        clip = ""
-    want = f"layout box, {lp}, line 111: L5"
-    if want not in clip or "In the device.yaml it became: line 101, and 23 more places like it (lines 102-124)." not in clip:
-        bad.append(f"layout: the copied errors do not name {want!r} and the device.yaml line: {clip[:240]!r}")
-
-    miss = paste("layout/no-ref.yaml")
-    if miss:
-        return bad + [miss]
-    got = shown()
-    if got["expanded"]:
-        bad.append("layout: an expanded device.yaml still shows for a layout that did not expand")
-    ex = [r for g in got["groups"] if g["box"] == "layout" and g["path"] == lp for r in g["rows"] if r["rule"] == "expand"]
-    if not ex or ex[0]["sev"] != "error" or ex[0]["line"] != "line 111":
-        bad.append(f"layout: the expand error is not on the layout box at line 111: {got['groups'][:2]}")
-
-    miss = paste("all-in-library/device.yaml")
-    if miss:
-        return bad + [miss]
-    got = shown()
-    if got["expanded"] or got["name"] != "Device" or not got["path"].endswith("/device.yaml"):
-        bad.append(f"layout: a device.yaml after a layout still reads as one: {got['name']!r} {got['path']!r} expanded={got['expanded']}")
-    return bad
-
-
-@extra("add.html draws the proposal: front and rear large, four faces small, each banded; 3D; a configuration switcher; a draft's missing faces")
-def check_add_drawn(page, base):
-    bad = []
-    page.on("pageerror", lambda e: bad.append(f"drawn: uncaught {e}"))
-    band = "PROPOSAL, not reviewed"
-    page.set_viewport_size({"width": 1280, "height": 900})
-    page.goto(f"{base}/add.html", wait_until="load")
-    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
-    if page.is_visible("#addDrawn"):
-        bad.append("drawn: a drawing shows before anything is pasted")
-
-    def drawn(config=None):
-        want = f"#addDrawn[data-drawn='{config}']" if config else "#addDrawn[data-drawn]"
-        try:
-            page.wait_for_selector(want, state="attached", timeout=READY_MS)
-        except Exception:
-            return f"drawn: nothing drawn{f' for {config}' if config else ''}: {page.text_content('#addDrawStatus')!r} / {page.text_content('#addStatus')!r}"
-        return None
-
-    def paste(name):
-        page.fill("#deviceBox", add_fixture(f"render/{name}/device.yaml"))
-        return drawn()
-
-    def shown():
-        return page.evaluate("""async () => {
-            const faces = async id => Promise.all([...document.querySelectorAll(`#${id} figure.add-face`)].map(async f => {
-              const img = f.querySelector('img'), a = f.querySelector('a[download]');
-              const got = a ? await (await fetch(a.href)).blob() : null;
-              const text = got ? await got.text() : '';
-              const shown = img ? await (await fetch(img.src)).text() : null;
-              return {face: f.dataset.face, loaded: !!(img && img.complete && img.naturalWidth > 0),
-                      same: shown === text, type: got?.type ?? null, name: a?.getAttribute('download') ?? null,
-                      banded: text.includes('PROPOSAL, not reviewed'), text};
-            }));
-            const stage = document.getElementById('add3d');
-            const canvas = stage?.querySelector('canvas');
-            return {
-              shown: !!document.getElementById('addDrawn')?.checkVisibility(),
-              large: await faces('addFacesLarge'), small: await faces('addFacesSmall'),
-              missing: document.getElementById('addMissing')?.checkVisibility() ? document.getElementById('addMissing').textContent : null,
-              configs: [...document.querySelectorAll('#addConfig option')].map(o => o.value),
-              picked: document.getElementById('addConfig')?.value ?? null,
-              switcher: !!document.getElementById('addConfigWrap')?.checkVisibility(),
-              device3d: stage?.dataset.device ?? null, config3d: stage?.dataset.config ?? null,
-              canvas: !!(canvas && canvas.width > 0 && canvas.height > 0),
-              label3d: document.getElementById('add3dLabel')?.checkVisibility() ? document.getElementById('add3dLabel').textContent : '',
-            };
-        }""")
-
-    miss = paste("two-configs")
-    if miss:
-        return bad + [miss]
-    got = shown()
-    if not got["shown"]:
-        bad.append("drawn: the drawing section is not visible")
-    if [f["face"] for f in got["large"]] != ["front", "rear"] or [f["face"] for f in got["small"]] != ["top", "bottom", "left", "right"]:
-        bad.append(f"drawn: faces laid out {[f['face'] for f in got['large']]} large, {[f['face'] for f in got['small']]} small")
-    for f in got["large"] + got["small"]:
-        if not (f["loaded"] and f["same"] and f["banded"]):
-            bad.append(f"drawn: the {f['face']} face is not shown and downloadable with its band: loaded={f['loaded']} same={f['same']} banded={f['banded']}")
-        # A download, never a page: an image/svg+xml blob opened in a tab
-        # would render (and run) in this site's origin.
-        if f["type"] != "application/octet-stream":
-            bad.append(f"drawn: the {f['face']} face's SVG link is a {f['type']!r} blob, not application/octet-stream")
-        if f["name"] != f"overlay-switch.base.{f['face']}.svg":
-            bad.append(f"drawn: the {f['face']} face downloads as {f['name']!r}")
-    if got["missing"] is not None:
-        bad.append(f"drawn: a six-face device shows a missing-faces notice: {got['missing']!r}")
-    if got["configs"] != ["base", "one-psu"] or got["picked"] != "base" or not got["switcher"]:
-        bad.append(f"drawn: the switcher offers {got['configs']} with {got['picked']!r} picked (visible={got['switcher']})")
-    if got["device3d"] != "overlay-switch" or got["config3d"] != "base" or not got["canvas"]:
-        bad.append(f"drawn: the 3D view did not load overlay-switch base: {got['device3d']!r} {got['config3d']!r} canvas={got['canvas']}")
-    if band not in got["label3d"]:
-        bad.append(f"drawn: the 3D view is not labelled a proposal: {got['label3d']!r}")
-    rear = next((f["text"] for f in got["large"] if f["face"] == "rear"), "")
-
-    page.evaluate("document.querySelector('#add3d canvas').dataset.firstViewer = '1'")
-    page.select_option("#addConfig", "one-psu")
-    miss = drawn("one-psu")
-    if miss:
-        return bad + [miss]
-    got = shown()
-    rear2 = next((f for f in got["large"] if f["face"] == "rear"), None)
-    if not rear2 or rear2["text"] == rear or not rear2["banded"] or rear2["name"] != "overlay-switch.one-psu.rear.svg":
-        bad.append("drawn: switching to one-psu did not redraw the rear (banded, named for one-psu)")
-    if got["config3d"] != "one-psu":
-        bad.append(f"drawn: the 3D view shows {got['config3d']!r} after switching to one-psu")
-    if not page.evaluate("!!document.querySelector('#add3d canvas[data-first-viewer]')"):
-        bad.append("drawn: switching configuration made a new 3D viewer instead of loading on the same one")
-
-    miss = paste("draft")
-    if miss:
-        return bad + [miss]
-    page.wait_for_function("document.getElementById('add3d').dataset.config === 'base'", timeout=READY_MS)
-    got = shown()
-    if [f["face"] for f in got["large"]] != ["front", "rear"] or got["small"]:
-        bad.append(f"drawn: the draft shows {[f['face'] for f in got['large'] + got['small']]}, not front and rear")
-    if not all(f["loaded"] and f["banded"] for f in got["large"]):
-        bad.append("drawn: the draft's front and rear are not shown with their band")
-    want = "Not yet modelled: these faces are missing: top, bottom, left and right."
-    if got["missing"] != want:
-        bad.append(f"drawn: the draft's notice is {got['missing']!r}, not {want!r}")
-    if got["switcher"]:
-        bad.append("drawn: a switcher shows for a device with one configuration")
-    if page.evaluate("!!document.querySelector('#add3d canvas[data-first-viewer]')"):
-        bad.append("drawn: new text kept the old 3D viewer; it is disposed and made again")
-    if not got["canvas"]:
-        bad.append("drawn: no 3D view for the draft")
-    return bad
-
-
-@extra("add.html's two prompts: prompt 1 copies as the build wrote it, prompt 2 follows the parts answer (STOP when blocked), and a pasted reply fills its boxes")
-def check_add_prompts(page, base):
-    bad = []
-    page.on("pageerror", lambda e: bad.append(f"prompts: uncaught {e}"))
-    fixtures = ADD_FIXTURES
-    page.context.grant_permissions(["clipboard-read", "clipboard-write"], origin=base)
-    page.set_viewport_size({"width": 1280, "height": 900})
-    page.goto(f"{base}/add.html", wait_until="load")
-    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
-    page.wait_for_selector("#prompt1[data-ready]", state="attached", timeout=READY_MS)
-    if page.is_visible("#prompt2"):
-        bad.append("prompts: prompt 2 shows before a parts list is pasted")
-
-    def copied(button, note):
-        page.evaluate("navigator.clipboard.writeText('')")
-        page.click(button)
-        try:
-            page.wait_for_function(f"document.getElementById('{note}').textContent.startsWith('Copied')", timeout=5000)
-        except Exception:
-            return None
-        return page.evaluate("navigator.clipboard.readText()")
-
-    one = (HERE / "assets" / "dist" / "proposal" / "prompt-1.txt").read_text()
-    clip = copied("#prompt1Copy", "prompt1Note")
-    if clip is None or clip.strip() != one.strip():
-        bad.append(f"prompts: 'Copy prompt 1' did not copy prompt-1.txt: {(clip or '')[:80]!r}")
-    if len(one) >= 8000:
-        bad.append(f"prompts: prompt 1 is {len(one)} characters, not under 8,000")
-
-    def parts(name):
-        page.fill("#partsBox", (fixtures / "parts" / name).read_text())
-        page.wait_for_selector("#partsResults[data-checked]", state="attached", timeout=READY_MS)
-        page.wait_for_selector("#prompt2[data-ready]", state="attached", timeout=READY_MS)
-        return page.evaluate("""() => ({
-            stop: document.getElementById('prompt2').hasAttribute('data-stop'),
-            note: document.getElementById('prompt2Stop').checkVisibility() ? document.getElementById('prompt2Stop').textContent : '',
-            button: document.getElementById('prompt2Copy').textContent,
-            text: document.getElementById('prompt2Text').textContent,
-            refs: [...document.querySelectorAll('#partsLines .parts-pick')].map(n => n.textContent) })""")
-
-    got = parts("every-group.txt")
-    if not got["stop"] or not got["note"].startswith("STOP:") or "STOP" not in got["button"]:
-        bad.append(f"prompts: a blocked answer does not put prompt 2 in its STOP state: {got['note'][:60]!r} {got['button']!r}")
-    clip = copied("#prompt2Copy", "prompt2Note")
-    if clip != got["text"] or not clip.startswith("Now write the files"):
-        bad.append(f"prompts: 'Copy prompt 2' did not copy prompt 2: {(clip or '')[:80]!r}")
-    if len(got["text"]) >= 8000:
-        bad.append(f"prompts: prompt 2 is {len(got['text'])} characters, not under 8,000")
-    for ref in got["refs"]:
-        if ref not in got["text"]:
-            bad.append(f"prompts: prompt 2 leaves out {ref}, a pick the answer lists")
-    if not re.search(r"^### (device|layout) box: \S+", got["text"], re.M):
-        bad.append("prompts: prompt 2 names no device or layout box heading")
-
-    got = parts("all-in-library.txt")
-    if got["stop"] or got["note"] or got["button"] != "Copy prompt 2":
-        bad.append(f"prompts: a clear answer shows prompt 2's STOP state: {got['note'][:60]!r} {got['button']!r}")
-
-    page.fill("#deviceBox", (fixtures / "reply" / "reply.md").read_text())
-    try:
-        page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
-    except Exception:
-        return bad + [f"prompts: no results after pasting a reply: {page.text_content('#addStatus')!r}"]
-    state = page.evaluate("""() => ({
-        device: document.getElementById('deviceBox').value,
-        files: [...document.querySelectorAll('#addFiles .add-file-box')].map(b => [b.dataset.box, b.dataset.path, b.querySelector('textarea').value.slice(0, 40)]),
-        rows: [...document.querySelectorAll('#addProblems .add-group')].flatMap(g => [...g.querySelectorAll('.add-problem')].map(r =>
-          [g.dataset.box, r.dataset.severity, r.querySelector('.add-rule')?.textContent, r.querySelector('.add-message')?.textContent ?? ''])) })""")
-    if not state["device"].startswith("# A TEST FIXTURE") or "###" in state["device"] or "```" in state["device"]:
-        bad.append(f"prompts: the device box does not hold the reply's device.yaml alone: {state['device'][:80]!r}")
-    want = [["component", "example/psu-650w/v1/contract.yaml"], ["skin", "example/psu-650w/v1/skins/default.svg"]]
-    if [f[:2] for f in state["files"]] != want:
-        bad.append(f"prompts: the reply's other files are in {[f[:2] for f in state['files']]}, not {want}")
-    if any(r[1] == "error" and "psu-650w" in r[3] for r in state["rows"]):
-        bad.append(f"prompts: lint did not read the reply's component box: {[r for r in state['rows'] if 'psu-650w' in r[3]][:2]}")
-
-    state_rows = page.evaluate("""() => [...document.querySelectorAll('#addProblems .add-group')].flatMap(g =>
-        [...g.querySelectorAll('.add-problem')].map(r => [g.dataset.box, g.dataset.path, r.dataset.severity, r.querySelector('.add-rule')?.textContent]))""")
-    page.click("#addFiles .add-file-box[data-box='skin'] .add-file-remove")
-    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
-    rows = page.evaluate("""() => [...document.querySelectorAll('#addProblems .add-group')].flatMap(g =>
-        [...g.querySelectorAll('.add-problem')].map(r => [g.dataset.box, g.dataset.path, r.dataset.severity, r.querySelector('.add-rule')?.textContent]))""")
-    # A skinless contract is lint's own L3, an ERROR (Portrayal 517784bac): so
-    # an error on the contract's box shows the skin box was in the file set
-    # and is not any more.
-    if not any(r[0] == "component" and r[1] == "example/psu-650w/v1/contract.yaml" and r[2] == "error" and r[3] == "L3" for r in rows):
-        bad.append(f"prompts: removing the skin box did not give the contract lint's L3 error: {rows[:4]}")
-    if any(r[0] == "component" and r[3] == "L3" for r in state_rows):
-        bad.append("prompts: the contract was told its skin is missing while the skin box was there")
-
-    # The device is filed where its heading says, as prompt 2 told the
-    # assistant, not rebuilt from its name: here a heading the name alone
-    # would never give. A plain device.yaml pasted after it goes back to the
-    # path its own keys give.
-    reply = (fixtures / "reply" / "reply.md").read_text().replace(
-        "### device box: example/overlay-switch/device.yaml", "### device box: example/overlay-switch-24/device.yaml", 1)
-    page.fill("#deviceBox", reply)
-    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
-    shown = page.text_content("#devicePath")
-    if shown != "example/overlay-switch-24/device.yaml":
-        bad.append(f"prompts: the reply's device is filed at {shown!r}, not its heading's example/overlay-switch-24/device.yaml")
-    page.fill("#deviceBox", (fixtures / "all-in-library" / "device.yaml").read_text())
-    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
-    shown = page.text_content("#devicePath")
-    if shown != "juniper/ex3300-24t/device.yaml":
-        bad.append(f"prompts: a plain device.yaml after a reply is filed at {shown!r}, not juniper/ex3300-24t/device.yaml")
-
-    # The same reply pasted before vendors.json has loaded keeps its heading's
-    # path too (site PR #286 review): vendors.json is held back until the
-    # paste is in.
-    gate = {"open": False}
-
-    def hold(route):
-        for _ in range(100):
-            if gate["open"]:
-                break
-            page.wait_for_timeout(50)
-        route.continue_()
-    page.route("**/assets/dist/vendors.json", hold)
-    page.goto(f"{base}/add.html", wait_until="domcontentloaded")
-    page.wait_for_selector("#deviceBox", timeout=READY_MS)
-    page.wait_for_function("!!document.getElementById('deviceBox')")
-    page.fill("#deviceBox", reply)
-    gate["open"] = True
-    page.wait_for_selector("body[data-add-ready]", state="attached", timeout=READY_MS)
-    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
-    page.unroute("**/assets/dist/vendors.json")
-    shown = page.text_content("#devicePath")
-    if shown != "example/overlay-switch-24/device.yaml":
-        bad.append(f"prompts: a reply pasted before vendors.json loaded is filed at {shown!r}, not its heading's path")
-    return bad
-
-
-@extra("add.html downloads a clean proposal as a zip laid out like the library and links the device-request form; both are off, with the reason, for a proposal with errors")
-def check_add_send(page, base):
-    import io
-    import zipfile
-    from urllib.parse import urlparse, parse_qs
-    bad = []
-    page.on("pageerror", lambda e: bad.append(f"send: uncaught {e}"))
-    fixtures = ADD_FIXTURES
-    page.set_viewport_size({"width": 1280, "height": 900})
-    page.goto(f"{base}/add.html", wait_until="load")
-    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
-
-    def paste(path):
-        page.fill("#deviceBox", add_fixture(path))
-        page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
-        return page.evaluate("""() => ({
-            clean: document.getElementById('addSend').hasAttribute('data-clean'),
-            off: document.getElementById('addDownload').disabled,
-            href: document.getElementById('addRequest').getAttribute('href'),
-            ariaOff: document.getElementById('addRequest').getAttribute('aria-disabled') === 'true',
-            why: document.getElementById('addSendWhy').textContent })""")
-
-    def download():
-        with page.expect_download(timeout=10000) as d:
-            page.click("#addDownload")
-        dl = d.value
-        with open(dl.path(), "rb") as f:
-            data = f.read()
-        z = zipfile.ZipFile(io.BytesIO(data))
-        return dl.suggested_filename, {n: z.read(n).decode() for n in z.namelist()}
-
-    got = paste("missing-component/device.yaml")
-    if got["clean"] or not got["off"] or got["href"] or not got["ariaOff"]:
-        bad.append(f"send: download or request is on for a proposal with errors: {got}")
-    if "error" not in got["why"] or "to fix first" not in got["why"]:
-        bad.append(f"send: no reason given for the actions being off: {got['why']!r}")
-
-    got = paste("all-in-library/device.yaml")
-    if not got["clean"] or got["off"] or not got["href"] or got["ariaOff"]:
-        return bad + [f"send: download or request is off for a clean proposal: {got}"]
-    q = parse_qs(urlparse(got["href"]).query)
-    if not got["href"].startswith("https://github.com/roc-ops/Portrayal/issues/new?") or q.get("template") != ["device-request.yml"]:
-        bad.append(f"send: the request does not open the device-request form: {got['href'][:120]}")
-    if q.get("device") != ["Juniper Networks EX3300-24T"]:
-        bad.append(f"send: the request fills in {q.get('device')}, not Juniper Networks EX3300-24T")
-    if "juniper-ex3300-24t-proposal.zip" not in (q.get("notes") or [""])[0]:
-        bad.append(f"send: the request does not ask for the zip: {q.get('notes')}")
-    # An edit turns both off AT ONCE, not after the re-check, so a click can
-    # never ship the text that was checked before it: read in the same task
-    # as the input event.
-    stale = page.evaluate("""() => {
-        const box = document.getElementById('deviceBox');
-        box.value += '# an edit\\n';
-        box.dispatchEvent(new Event('input', {bubbles: true}));
-        return {off: document.getElementById('addDownload').disabled,
-                href: document.getElementById('addRequest').getAttribute('href')}; }""")
-    if not stale["off"] or stale["href"]:
-        bad.append(f"send: download or request stays on while the edited text is unchecked: {stale}")
-    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
-    page.wait_for_selector("#addSend[data-clean]", state="attached", timeout=READY_MS)
-
-    # A blocked parts answer turns both off and names what stops the device;
-    # a clear one turns them back on.
-    page.fill("#partsBox", (fixtures / "parts" / "every-group.txt").read_text())
-    try:
-        page.wait_for_function("document.getElementById('addSendWhy').textContent.startsWith('STOP')", timeout=10000)
-        why = page.text_content("#addSendWhy")
-        if not why.startswith("STOP") or "osfp-xd" not in why:
-            bad.append(f"send: a blocked parts answer does not say what stops the device: {why!r}")
-        if not page.evaluate("document.getElementById('addDownload').disabled"):
-            bad.append("send: download is on with a blocked parts answer")
-    except Exception:
-        bad.append("send: a blocked parts answer leaves download and request on")
-    page.fill("#partsBox", (fixtures / "parts" / "all-in-library.txt").read_text())
-    try:
-        page.wait_for_selector("#addSend[data-clean]", state="attached", timeout=10000)
-    except Exception:
-        bad.append(f"send: a clear parts answer does not turn them back on: {page.text_content('#addSendWhy')!r}")
-
-    name, files = download()
-    want = {"devices/juniper/ex3300-24t/device.yaml": (fixtures / "all-in-library" / "device.yaml").read_text() + "# an edit\n"}
-    if name != "juniper-ex3300-24t-proposal.zip" or files != want:
-        bad.append(f"send: the download is {name} holding {sorted(files)}, not {sorted(want)} byte for byte")
-
-    got = paste("layout/layout.yaml")
-    if got["clean"]:
-        name, files = download()
-        if sorted(files) != ["devices/example/layout-switch/device.yaml", "devices/example/layout-switch/layout.yaml"]:
-            bad.append(f"send: a layout's download is {sorted(files)}, not the layout beside the device.yaml it became")
-    else:
-        bad.append(f"send: the clean layout fixture is not clean: {got['why']!r}")
-
-    got = paste("reply/reply.md")
-    if got["clean"]:
-        name, files = download()
-        want = ["components/example/psu-650w/v1/contract.yaml", "components/example/psu-650w/v1/skins/default.svg",
-                "devices/example/overlay-switch/device.yaml"]
-        if sorted(files) != want:
-            bad.append(f"send: the reply's download is {sorted(files)}, not {want}")
-    else:
-        bad.append(f"send: the reply fixture (device, contract, skin) is not clean: {got['why']!r}")
-    return bad
-
-
-@extra("add.html offers a contract and skin box per new vendor part, none for library parts, refuses a shared-namespace file and sets aside a part the library has")
-def check_add_components(page, base):
-    bad = []
-    page.on("pageerror", lambda e: bad.append(f"components: uncaught {e}"))
-    fixtures = ADD_FIXTURES
-    page.set_viewport_size({"width": 1280, "height": 900})
-    page.goto(f"{base}/add.html", wait_until="load")
-    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
-
-    def boxes():
-        return page.evaluate("""() => [...document.querySelectorAll('#addFiles .add-file-box')].map(b => ({
-            box: b.dataset.box, path: b.dataset.path, offered: b.dataset.offered ?? null, state: b.dataset.state ?? '',
-            why: b.querySelector('.add-file-why')?.textContent ?? '',
-            note: b.querySelector('.add-file-note')?.checkVisibility() ? b.querySelector('.add-file-note').textContent : '',
-            text: b.querySelector('textarea').value }))""")
-
-    page.fill("#partsBox", (fixtures / "parts" / "every-group.txt").read_text())
-    try:
-        page.wait_for_selector("#addFiles .add-file-box[data-offered]", state="attached", timeout=READY_MS)
-    except Exception:
-        return bad + ["components: no contract/skin pair offered for the parts list's new vendor part"]
-    got = boxes()
-    want = [["component", "acme-networks/ax-psu-150w/v1/contract.yaml", "acme-networks/ax-psu-150w@1"],
-            ["skin", "acme-networks/ax-psu-150w/v1/skins/default.svg", "acme-networks/ax-psu-150w@1"]]
-    if [[b["box"], b["path"], b["offered"]] for b in got] != want or any(b["text"] for b in got):
-        bad.append(f"components: offered {[[b['box'], b['path'], b['offered']] for b in got]}, not one empty pair {want}")
-    if not all("new in the parts list" in b["why"] for b in got):
-        bad.append(f"components: an offered box does not say why: {[b['why'] for b in got]}")
-
-    page.fill("#partsBox", (fixtures / "parts" / "all-in-library.txt").read_text())
-    try:
-        page.wait_for_function("!document.querySelector('#addFiles .add-file-box')", timeout=10000)
-    except Exception:
-        bad.append(f"components: a list with every part in the library still offers boxes: {[b['path'] for b in boxes()]}")
-
-    page.fill("#deviceBox", (fixtures / "components" / "refused-and-library.md").read_text())
-    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
-    got = {b["path"]: b for b in boxes()}
-    shared = got.get("common/psu-650w/v1/contract.yaml")
-    if not shared or shared["state"] != "refused" or not shared["note"].startswith("Refused: common/ is a shared namespace"):
-        bad.append(f"components: a common/ contract is not refused with why: {shared}")
-    have = got.get("amphenol-ns/alarm-card-307608/v1/contract.yaml")
-    if not have or have["state"] != "library" or "the library's part is used" not in have["note"]:
-        bad.append(f"components: a contract the library has is not set aside for the library's part: {have}")
-    rules = page.evaluate("""() => [...document.querySelectorAll('#addProblems .add-group')].flatMap(g =>
-        [...g.querySelectorAll('.add-problem')].map(r => [g.dataset.path, r.dataset.severity, r.querySelector('.add-rule')?.textContent]))""")
-    if ["common/psu-650w/v1/contract.yaml", "error", "shared"] not in rules:
-        bad.append(f"components: lint's 'shared' error is not listed for the refused file: {rules[:5]}")
-    if ["amphenol-ns/alarm-card-307608/v1/contract.yaml", "warning", "library-has"] not in rules:
-        bad.append(f"components: lint's 'library-has' warning is not listed: {rules[:5]}")
-    if any(b["offered"] for b in boxes()):
-        bad.append("components: a pair is offered for an all-in-library device")
-    return bad
-
-
-# A PROPOSAL IS A STRANGER'S FILE (site PR #286 review): a chat assistant
-# that read a prompt-injected vendor page can put script into a skin. Paste a
-# reply whose skin carries an onerror handler and a <script>, run the whole
-# flow - lint, the faces, the 3D view, the SVG links, the zip - and hold that
-# none of it ever runs in this origin. The kit refuses such a skin (lint rule
-# unsafe-svg, Portrayal #1953 SECURITY); the page then skips the 3D view, and
-# every download is an octet-stream blob, never a page.
-@extra("add.html never runs script from a pasted skin: lint, faces, 3D, the SVG links and the zip")
-def check_add_svg_safety(page, base):
-    import io
-    import zipfile
-    bad = []
-    page.on("pageerror", lambda e: bad.append(f"svg: uncaught {e}"))
-    # Script (an onerror, a <script>) and every way a pasted skin could make
-    # the page load something: a CSS-escaped url( (u\\72l), an XHTML <img>
-    # inside the SVG, an upper-case URL( (Portrayal 2958383c4) and an
-    # image-set() of a bare string. This is the real-parser test the kit's own
-    # tests (a fake DOM) cannot make: the real kit, through the page, in
-    # Chromium. Every load points at a host that must never be asked for.
-    evil = ('<image href="x" onerror="window.__pwned=1" width="1" height="1"/>\n'
-            '  <script>window.__pwned=2</script>\n'
-            '  <rect width="1" height="1" style="background-image:u\\72l(http://pwned.invalid/e.png)"/>\n'
-            '  <img xmlns="http://www.w3.org/1999/xhtml" src="http://pwned.invalid/i.png"/>\n'
-            '  <rect width="1" height="1" style="mask:URL(http://pwned.invalid/m.png)"/>\n'
-            '  <rect width="1" height="1" style="mask-image:image-set(\'http://pwned.invalid/s.png\' 1x)"/>\n'
-            '  <style>body{display:none}</style>\n'
-            '</svg>')
+    page.on("pageerror", lambda e: bad.append(f"underlay: uncaught {e}"))
     asked = []
-    page.on("request", lambda r: asked.append(r.url) if "pwned.invalid" in r.url else None)
-    reply = add_fixture("reply/reply.md")
-    skin_end = reply.index("</svg>", reply.index("### skin box"))
-    reply = reply[:skin_end] + evil + reply[skin_end + len("</svg>"):]
-    # Proposal TEXT is markup-free on the page too: it is escaped in the SVG
-    # but raw in the build's source.json, and the page shows some of it (a
-    # configuration's description in the switcher, the parts list's model).
-    tag = '<img src=x onerror="window.__pwned=3">'
-    reply = reply.replace("description: two supplies, one fan, no transceivers fitted",
-                          f"description: '{tag} two supplies, one fan'", 1)
+    page.on("request", lambda r: asked.append((r.method, r.url, r.post_data)))
     page.set_viewport_size({"width": 1280, "height": 900})
-    page.goto(f"{base}/add.html", wait_until="load")
-    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
-    pwned = lambda: page.evaluate("window.__pwned ?? null")
+    page.goto(f"{base}/underlay-harness.html", wait_until="load")
+    page.wait_for_selector("body[data-underlay-ready]", timeout=READY_MS)
+    call = lambda name, args=None: page.evaluate("([n, a]) => window.sourceUnderlay.call(n, a)", [name, args])
+    pixel = lambda x, y: page.evaluate("([x, y]) => window.sourceUnderlay.pixel(x, y)", [x, y])
+    status = lambda: page.get_attribute("#underlayStatus", "data-proof")
+    image = lambda: page.evaluate("""() => { const i = document.querySelector('#underlayStage image');
+        return i && Object.fromEntries(['x', 'y', 'width', 'height'].map(k => [k, +i.getAttribute(k)])); }""")
+    near = lambda got, want, tol: isinstance(got, (int, float)) and abs(got - want) <= tol
 
-    page.fill("#partsBox", add_fixture("parts/every-group.txt").replace("model: AX-1", f"model: AX-1 {tag}", 1))
-    page.wait_for_selector("#partsResults[data-checked]", state="attached", timeout=READY_MS)
-    if tag not in page.text_content("#partsStatus"):
-        bad.append(f"svg: the parts list's model is not shown as text: {page.text_content('#partsStatus')!r}")
-    page.fill("#deviceBox", reply)
-    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
-    rules = page.evaluate("""() => [...document.querySelectorAll('#addProblems .add-problem')].map(r =>
-        [r.closest('.add-group').dataset.box, r.dataset.severity, r.querySelector('.add-rule')?.textContent])""")
-    if ["skin", "error", "unsafe-svg"] not in rules:
-        bad.append(f"svg: lint did not refuse the skin as unsafe-svg: {rules[:6]}")
+    def load(name, mime, data, n):
+        page.set_input_files("#sourceFile", {"name": name, "mimeType": mime, "buffer": data})
+        try:
+            page.wait_for_selector(f"body[data-underlay-loaded='{n}']", timeout=READY_MS)
+        except Exception:
+            bad.append(f"underlay: {name} did not load: {page.text_content('#underlayStatus')!r}")
+            return None
+        return page.evaluate("() => window.sourceUnderlay.source()")
+
+    # 1. A PDF PAGE, at 600 dpi: 792 x 612 pt is 6600 x 5100 px.
+    sent_from = len(asked)
+    src = load("panel.pdf", "application/pdf", underlay_pdf(), 1)
+    if not src:
+        return bad
+    if (src.get("kind"), src.get("pages"), src.get("page"), src.get("dpi"), src.get("width"), src.get("height")) != \
+            ("pdf", 2, 1, 600, 6600, 5100):
+        bad.append(f"underlay: the PDF page is not 6600 x 5100 px at 600 dpi, page 1 of 2: {src}")
+    px = lambda x_mm, y_mm: (round((_UL_X + x_mm * _UL_K) * 600 / 72), round((_UL_TOP + y_mm * _UL_K) * 600 / 72))
+    (x0, y0), (x1, y1) = px(0, 0), px(438.4, 43.1)
+    (wx0, wy0), (wx1, wy1) = px(50, 10), px(150, 30)
+    dark = lambda rgb: bool(rgb) and max(rgb[:3]) < 110
+    light = lambda rgb: bool(rgb) and min(rgb[:3]) > 200
+    for what, (x, y), want in (("inside the panel's top-left corner", (x0 + 4, y0 + 4), dark),
+                               ("outside the panel's top-left corner", (x0 - 4, y0 - 4), light),
+                               ("inside the panel's bottom-right corner", (x1 - 4, y1 - 4), dark),
+                               ("outside the panel's bottom-right corner", (x1 + 4, y1 + 4), light),
+                               ("inside the window's top-left corner", (wx0 + 4, wy0 + 4), light),
+                               ("left of the window", (wx0 - 4, wy0 + 4), dark),
+                               ("inside the window's bottom-right corner", (wx1 - 4, wy1 - 4), light)):
+        if not want(pixel(x, y)):
+            bad.append(f"underlay: the rendered page is {pixel(x, y)} at ({x}, {y}), {what}")
+    if page.locator("#underlayStage image").count() != 1:
+        bad.append("underlay: the figure is not shown after loading")
+    if call("measure", {"a": {"x": x0, "y": y0}, "b": {"x": x1, "y": y0}}).get("ok") is not False:
+        bad.append("underlay: a figure with no scale was measured")
+
+    # 2. THE SCALE: fitted on the panel's width, proved on the window's width.
+    fit = {"a": {"x": x0, "y": y0}, "b": {"x": x1, "y": y0}, "mm": 438.4}
+    got = call("setScale", {"fit": [fit], "proof": {"a": {"x": wx0, "y": wy0}, "b": {"x": wx0, "y": wy1}, "mm": 25}})
+    if got.get("ok") is not False or not near(got.get("proof", {}).get("measured"), 20, 0.1):
+        bad.append(f"underlay: a 20 mm feature claimed as 25 mm did not fail the proof at 20 mm: {got}")
+    words = page.text_content("#underlayStatus") or ""
+    if status() != "failed" or "proof failed" not in words.lower():
+        bad.append(f"underlay: a failed proof is not shown on the page: data-proof={status()!r}, {words!r}")
+    if call("measure", {"a": {"x": x0, "y": y0}, "b": {"x": x1, "y": y0}}).get("ok") is not False:
+        bad.append("underlay: a figure whose proof failed was measured")
+    got = call("setScale", {"fit": [fit], "proof": {"a": {"x": wx0, "y": wy0}, "b": {"x": wx1, "y": wy0}, "mm": 100}})
+    want_scale = _UL_K * 600 / 72
+    if got.get("ok") is not True or not near(got.get("pxPerMm"), want_scale, 0.01):
+        bad.append(f"underlay: the scale is not {want_scale:.3f} px/mm, proved: {got}")
+    if status() != "ok":
+        bad.append(f"underlay: a proved scale shows data-proof={status()!r}")
+
+    # 3. MEASURING: the panel's height, which neither the fit nor the proof used.
+    got = call("measure", {"a": {"x": x0, "y": y0}, "b": {"x": x0, "y": y1}})
+    if got.get("ok") is not True or not near(got.get("mm"), 43.1, 0.1):
+        bad.append(f"underlay: the panel's height does not measure 43.1 mm: {got}")
+
+    # 4. THE ORTHOGRAPHIC CHECK, on a drawn elevation.
+    got = call("orthographic", {"box": [x0, y0, x1, y1], "width": 438.4, "height": 43.1})
+    if got.get("verdict") != "measure" or page.get_attribute("#underlayStatus", "data-verdict") != "measure":
+        bad.append(f"underlay: a true elevation is not 'measure': {got}")
+
+    # 5. THE GRID AND THE PLACEMENT, by calls: the panel's corner is the origin.
+    call("setOrigin", {"x": x0, "y": y0})
+    at = image()
+    if not (at and near(at["x"], -x0 / want_scale, 0.05) and near(at["y"], -y0 / want_scale, 0.05)
+            and near(at["width"], 6600 / want_scale, 0.1) and near(at["height"], 5100 / want_scale, 0.1)):
+        bad.append(f"underlay: the figure is not drawn in millimetres from the origin pixel: {at}")
+    lines = page.evaluate("""() => [...document.querySelectorAll('#underlayStage .underlay-grid line[data-mm-x]')]
+        .map(l => +l.dataset.mmX)""")
+    if not ({0, 10, 430, -40} <= set(lines)) or 5 in lines:
+        bad.append(f"underlay: the grid is not a line every 10 mm from the origin: {sorted(lines)[:12]}")
+    call("shift", {"dx": 2, "dy": -1})
+    moved = image()
+    if not (at and moved and near(moved["x"] - at["x"], 2, 0.01) and near(moved["y"] - at["y"], -1, 0.01)):
+        bad.append(f"underlay: shift 2 mm right and 1 mm up moved the figure from {at} to {moved}")
+    got = call("rescale", {"factor": 1.004})
+    grown = image()
+    if got.get("ok") is not True or not (moved and grown and near(grown["width"] / moved["width"], 1.004, 0.0002)):
+        bad.append(f"underlay: rescale 1.004 did not grow the figure by that, proof still passing: {got}, {grown}")
+    got = call("rescale", {"factor": 1.1})
+    if got.get("ok") is not False or status() != "failed":
+        bad.append(f"underlay: a rescale that breaks the proof is not reported: {got}, data-proof={status()!r}")
+
+    # 6. A SECOND PAGE, by a call, starts again unscaled.
+    page.evaluate("() => window.sourceUnderlay.showPage(2)")
+    page.wait_for_selector("body[data-underlay-loaded='2']", timeout=READY_MS)
+    if page.evaluate("() => window.sourceUnderlay.source().page") != 2 or status() != "none":
+        bad.append(f"underlay: page 2 is not shown unscaled: data-proof={status()!r}")
+
+    # 7. AN IMAGE, at its own pixels: a face that reads 880 x 160 px for 440 x 87 mm.
+    src = load("face.png", "image/png", underlay_png(), 3)
+    if not src:
+        return bad
+    if (src.get("kind"), src.get("width"), src.get("height"), src.get("dpi")) != ("image", 1000, 300, None):
+        bad.append(f"underlay: the image is not shown at its own 1000 x 300 px: {src}")
+    if not (dark(pixel(62, 72)) and light(pixel(57, 67)) and dark(pixel(937, 227)) and light(pixel(942, 232))):
+        bad.append("underlay: the image's pixels are not the file's")
+    call("setScale", {"fit": [{"a": {"x": 60, "y": 70}, "b": {"x": 940, "y": 70}, "mm": 440}],
+                      "proof": {"a": {"x": 60, "y": 230}, "b": {"x": 940, "y": 230}, "mm": 440}})
+    got = call("orthographic", {"box": [60, 70, 940, 230], "width": 440, "height": 87})
+    if got.get("verdict") != "count" or page.get_attribute("#underlayStatus", "data-verdict") != "count":
+        bad.append(f"underlay: a foreshortened face is not 'count': {got}")
+    if "count" not in (page.text_content("#underlayStatus") or ""):
+        bad.append("underlay: the page does not say the figure may only be counted on")
+    got = call("measure", {"a": {"x": 60, "y": 70}, "b": {"x": 60, "y": 230}})
+    if got.get("ok") is not False:
+        bad.append(f"underlay: a count-only figure was measured: {got}")
+
+    # 8. NO FILE LEFT THE BROWSER: after the first file was chosen, the page
+    # asked only for its own static files, by GET, with no body.
+    sent = asked[sent_from:]
+    if not any("/vendor/pdfjs/" in u for _, u, _ in sent):
+        bad.append("underlay: the vendored PDF.js was not what read the PDF")
+    for method, url, body in sent:
+        if url.startswith(("blob:", "data:")):
+            continue
+        if method != "GET" or body or not url.startswith(base + "/"):
+            bad.append(f"underlay: after a file was chosen the page made a request that could carry it: {method} {url[:120]}")
+    return bad
+
+
+
+# CONNECT BY SUBSCRIPTION (Portrayal #1991, spec #1984): the visitor's desktop
+# Claude reaches add.html through the local relay. No relay runs here
+# and no socket leaves the browser: THE STAND-IN FOR THE RELAY answers the
+# page's WebSocket inside Playwright (route_web_socket), in the relay's own
+# messages. Until the test says a relay is up, a socket the page opens is left
+# unanswered, as a port held by some other program is: the page has to give up
+# on it and try again. (A refused connection is in tests/add/relay-link.test.mjs;
+# closing a routed socket from inside its handler deadlocks Playwright's sync
+# API.) Once it is up, the stand-in takes the page's hello and its tools and
+# invokes them as the agent behind a relay does.
+RELAY_WS = "ws://127.0.0.1:9333"
+
+
+def staged_to_panel(page):
+    """The staged page's sources stage built and approved, so the panel stage
+    is open: a work opens on the sources stage with no start form (Portrayal
+    #1992), and the connection checks are about the panel. A stand-in agent
+    calls the session's tools, as check_add_staged does, and the person's
+    approval is a click. No document is opened: the device is named and the
+    facts are stated without one, and there is no figure. Returns what went
+    wrong, or None."""
+    call = lambda name, args=None: page.evaluate("([n, a]) => window.addStaged.session.call(n, a ?? {})", [name, args])
+    at = {"document": "sheet.pdf", "page": 1}
+    got = call("set_device", {"vendor": "acme", "name": "sw-48", "manufacturer": "Acme", "model": "SW-48", "form": "fixed", **at})
+    if not got.get("ok"):
+        return f"set_device answered {got}"
+    for fact, value in {"part-numbers": "SW-48-AC", "width": "440 mm", "height": "43.6 mm", "depth": "300 mm",
+                        "rack-units": "1", "power": "150 W", "airflow": "front to back"}.items():
+        call("set_fact", {"fact": fact, "value": value, **at})
+    call("no_figure", {"reason": "only a photograph"})
+    got = call("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "open":
+        return f"the sources stage did not open its review: {got}"
+    page.wait_for_selector("#stagedReview[data-stage='sources']:not([hidden])", timeout=READY_MS)
+    page.click("#stagedApprove")
+    got = page.evaluate("() => window.addStaged.session.next({timeoutMs: 5000})")
+    if got != {"type": "verdict", "stage": "sources", "approved": True, "next": "panel"}:
+        return f"the approval of the sources reached the agent as {got}"
+    page.wait_for_selector("#stagedStage[data-stage='panel'][data-state='open']", timeout=READY_MS)
+    return None
+
+
+@extra("add.html by subscription: one copied command, a waiting state that finds a relay started after the page, every answer in the page's chat, the drawing after a relayed call, and the same connection and stage after a reload")
+def check_add_staged_relay(page, base):
+    bad = []
+    relay = {"up": False, "dials": [], "ws": None, "hello": None, "tools": None, "changed": [], "results": {}, "calls": 0}
+
+    def hear(ws, raw):
+        m = json.loads(raw)
+        if m["type"] == "hello":
+            relay["hello"] = m
+            ws.send(json.dumps({"type": "hello/accepted"}))
+        elif m["type"] == "tools/list":
+            relay["tools"] = [t["name"] for t in m["tools"]]
+        elif m["type"] == "tools/changed":
+            relay["tools"] = [t["name"] for t in m["tools"]]
+            relay["changed"].append(relay["tools"])
+        elif m["type"] == "result":
+            relay["results"][m["callId"]] = m["result"]
+
+    def dialled(ws):
+        relay["dials"].append(ws.url)
+        if not relay["up"]:
+            return
+        relay["ws"] = ws
+        ws.on_message(lambda raw: hear(ws, raw))
+        ws.send(json.dumps({"type": "server-hello", "service": "webmcp-local-relay", "version": 1,
+                            "host": "127.0.0.1", "instanceId": "stand-in", "port": 9333}))
+    page.route_web_socket(re.compile(r"^wss?://"), dialled)
+
+    def until(fn, seconds=15):
+        t0 = time.time()
+        while not fn() and time.time() - t0 < seconds:
+            page.wait_for_timeout(50)
+        return fn()
+
+    def invoke(name, args=None):
+        relay["calls"] += 1
+        call = f"c{relay['calls']}"
+        relay["ws"].send(json.dumps({"type": "invoke", "callId": call, "toolName": name, "args": args or {}}))
+        if not until(lambda: call in relay["results"], 30):
+            return {"failed": f"{name} was not answered in 30 s"}
+        got = relay["results"][call]
+        return {"isError": got["isError"], "answer": json.loads(got["content"][0]["text"])}
+
+    page.on("pageerror", lambda e: bad.append(f"relay: uncaught {e}"))
+    page.on("websocket", lambda ws: bad.append(f"relay: the check let a real socket open to {ws.url}"))
+    page.set_viewport_size({"width": 1400, "height": 900})
+    page.goto(f"{base}/add.html", wait_until="load")
+    page.wait_for_selector("body[data-staged-ready]", timeout=READY_MS)
+    page.evaluate("() => { try { localStorage.removeItem('portrayal.add.relay'); } catch {} }")
+    state = lambda want, ms=READY_MS: page.wait_for_selector(f"#stagedRelay[data-state='{want}']", timeout=ms)
+    says = lambda: page.text_content("#stagedRelaySays") or ""
+    chat = lambda: page.evaluate("() => [...document.querySelectorAll('#stagedChat .staged-say')].map(n => [n.dataset.from, n.textContent])")
+    TOOLS = ["wait_for_person", "say", "read_stage", "list_sources"]
+    PANEL_TOOLS = ["set_panel", "underlay_measure", "underlay_status", "submit_stage_for_review"]
+    actions = lambda: page.evaluate("() => window.addStaged.session.record().actions.length")
+    status = lambda: page.text_content("#stagedApiStatus") or ""
+
+    # 1. OFF UNTIL ASKED, and offered before a device is named. No socket is
+    # asked for, and nothing of the relay's is loaded.
     try:
-        page.wait_for_selector("#addDrawn[data-drawn]", state="attached", timeout=READY_MS)
+        state("off")
     except Exception:
-        bad.append(f"svg: the proposal was not drawn: {page.text_content('#addDrawStatus')!r}")
-    got = page.evaluate("""async () => ({
-        skipped: document.getElementById('add3dSkip')?.checkVisibility() ? document.getElementById('add3dSkip').textContent : '',
-        canvas: !!document.querySelector('#add3d canvas'),
-        types: await Promise.all([...document.querySelectorAll('#addDrawn .add-face a[download]')].map(async a =>
-          (await (await fetch(a.href)).blob()).type)) })""")
-    if got["canvas"] or "unsafe" not in got["skipped"]:
-        bad.append(f"svg: the 3D view was given an unsafe proposal, or does not say why it is skipped: {got['skipped']!r} canvas={got['canvas']}")
-    labels = page.evaluate("[...document.querySelectorAll('#addConfig option')].map(o => o.textContent)")
-    if not any(tag in t for t in labels):
-        bad.append(f"svg: the configuration's description is not shown as text: {labels}")
-    if page.evaluate("!!document.querySelector('main img[src=\"x\"]')"):
-        bad.append("svg: proposal text became an element on the page")
-    if not got["types"] or any(t != "application/octet-stream" for t in got["types"]):
-        bad.append(f"svg: a face's SVG link is not an octet-stream blob: {got['types']}")
-    # A face link opened as a page (here in a frame, which runs a rendered SVG
-    # in this origin as a tab would): an octet-stream blob downloads, it never
-    # renders.
-    framed = page.evaluate("""async () => {
-        const a = document.querySelector('#addDrawn .add-face a[download]');
-        if (!a) return 'no link';
-        const f = Object.assign(document.createElement('iframe'), {src: a.href});
-        document.body.append(f);
-        await new Promise(ok => setTimeout(ok, 1500));
-        let ran = null;
-        try { ran = f.contentWindow.__pwned ?? null; } catch { ran = null; }
-        f.remove();
-        return ran; }""")
-    if framed not in (None, "no link"):
-        bad.append(f"svg: a face link opened as a page ran the skin's script ({framed!r})")
-    # The zip, if offered, is an octet-stream download; its skin is the text pasted.
-    if not page.evaluate("document.getElementById('addDownload').disabled"):
-        with page.expect_download(timeout=10000) as d:
-            page.click("#addDownload")
-        with open(d.value.path(), "rb") as f:
-            zipfile.ZipFile(io.BytesIO(f.read()))
-    page.wait_for_timeout(500)
-    if pwned() is not None:
-        bad.append(f"svg: the pasted skin's script ran in the page (window.__pwned = {pwned()!r})")
-    if asked:
-        bad.append(f"svg: the pasted skin made the page load {sorted(set(asked))}")
-    # Page-wide CSS from a face (Portrayal a81a7ac22): the skin's <style> must
-    # never reach the page; the body is still shown.
-    shown = page.evaluate("getComputedStyle(document.body).display")
-    if shown != "block":
-        bad.append(f"svg: the pasted skin's <style> restyled the page: body display is {shown!r}")
+        return bad + ["relay: the page does not offer the subscription connection (no #stagedRelay[data-state=off])"]
+    if not page.is_visible("#stagedRelayOn") or page.is_checked("#stagedRelayOn"):
+        bad.append("relay: the switch is not shown, or is on before the visitor asked")
+    loaded = page.evaluate("() => performance.getEntriesByType('resource').map(r => r.name).filter(n => n.includes('/vendor/mcp-b/'))")
+    if relay["dials"] or loaded:
+        bad.append(f"relay: before it was switched on the page dialled {relay['dials']} and loaded {loaded}")
+    kept = page.evaluate("() => [Object.keys(sessionStorage), Object.keys(localStorage)]")
+    if kept != [[], []]:
+        bad.append(f"relay: with the switch off the page already stored {kept}")
+    # The page's own policy lets it connect to the relay's address: a routed
+    # socket would not show a policy that forbids the real one.
+    policy = page.get_attribute("meta[http-equiv='Content-Security-Policy']", "content") or ""
+    connect = next((d.split() for d in policy.split(";") if d.strip().startswith("connect-src")), [])
+    if RELAY_WS not in connect or any(x.startswith(("ws:", "wss:")) and x != RELAY_WS for x in connect):
+        bad.append(f"relay: the page's policy lets it connect to {connect[1:]}, which must name {RELAY_WS} and no other socket")
+
+    # 2. ONE COMMAND, AND A WAITING STATE. With no relay running the page says
+    # it is waiting and tries again by itself, with nothing pressed.
+    page.check("#stagedRelayOn")
+    state("looking")
+    if "Waiting for your AI" not in says():
+        bad.append(f"relay: with no relay running the page says {says()!r}")
+    command = page.text_content("#stagedRelayCommand") or ""
+    if not command.startswith("claude -p '") or f"\"--widget-origin\",\"{base}\"" not in command or f"{base}/add.html" not in command:
+        bad.append(f"relay: the command does not start Claude on this page's address: {command[:80]!r} ... {command[-220:]!r}")
+    if "\n" in command or command.count("'") != 4:
+        bad.append("relay: the command is not one line of two single-quoted strings")
+    if not until(lambda: len(relay["dials"]) >= 2, 20):
+        return bad + [f"relay: with no relay running the page did not try again by itself within 20 s ({len(relay['dials'])} tries)"]
+    if set(relay["dials"]) != {RELAY_WS} and set(relay["dials"]) != {RELAY_WS + "/"}:
+        bad.append(f"relay: the page dialled {sorted(set(relay['dials']))}, not the relay's address alone")
+    if page.get_attribute("#stagedRelay", "data-state") != "looking":
+        bad.append("relay: the waiting state did not hold while no relay ran")
+
+    # 3. THE RELAY STARTS AFTER THE PAGE, and is found with nothing pressed.
+    relay["up"] = True
+    try:
+        state("relay", 20000)
+    except Exception:
+        return bad + [f"relay: a relay started after the page was not found within 20 s (the page says {says()!r})"]
+    if "Waiting for your AI to start" not in says():
+        bad.append(f"relay: with a relay and no AI yet the page says {says()!r}")
+    # The relay is given every tool at once, a side run's among them; the page refuses what is not open.
+    if not until(lambda: relay["tools"] is not None) or relay["tools"][:4] != TOOLS or relay["tools"][-1] != "submit_stage_for_review" or "set_panel" not in relay["tools"] \
+            or not {"remove_components", "build_component", "set_part_body", "draw_part_shape"} <= set(relay["tools"]) \
+            or not {"set_bay", "leave_face_out", "state_face", "cite_ports", "finish_proposal"} <= set(relay["tools"]) \
+            or len(set(relay["tools"])) != len(relay["tools"]) or "underlay_measure" not in relay["tools"]:
+        bad.append(f"relay: the relay is given {relay['tools']}")
+    given = relay["tools"]
+    # The work opens on the sources stage, with no device and no start form
+    # (#1992): the AI reads that stage, and a later stage's tool is refused.
+    stage = invoke("read_stage").get("answer", {})
+    if (stage.get("stage") or {}).get("id") != "sources" or (stage.get("tools") or [])[:4] != ["list_sources", "read_page", "look_at_page", "set_device"]:
+        bad.append(f"relay: on a new work read_stage did not give the sources stage: {str(stage)[:200]}")
+    got = invoke("set_panel", {"width": 440, "height": 88, "depth": 300, "ru": 2, "source": "Datasheet p. 2"})
+    if got.get("isError") is not True or "which is not open yet" not in got.get("answer", {}).get("refused", ""):
+        bad.append(f"relay: set_panel before the panel stage is open answered {got}")
+    # ONE STATUS LINE: a relay with no AI behind it yet... the AI has now called,
+    # so the page's one line above the chat says it is there.
+    state("connected")
+    if "No AI is connected" in status() or "Your Claude is connected" not in status():
+        bad.append(f"relay: with the AI connected through the relay the page's status line reads {status()!r}")
+    if not page.is_disabled("#stagedApiConnect") or "Claude on your computer" not in (page.text_content("#stagedApiWhy") or ""):
+        bad.append(f"relay: while the subscription connection is on, a key can still be connected, or the form does not say why: {page.text_content('#stagedApiWhy')!r}")
+    hello = relay["hello"] or {}
+    if (hello.get("origin"), hello.get("url")) != (base, f"{base}/add.html") or not hello.get("tabId"):
+        bad.append(f"relay: the page told the relay it is {hello}")
+
+    # 4. THE PERSON TYPES ON THE PAGE AND READS THE ANSWER THERE. The agent's
+    # first call shows it as connected.
+    wrong = staged_to_panel(page)
+    if wrong:
+        return bad + [f"relay: the panel stage was not reached: {wrong}"]
+    said0 = len(chat())
+    page.fill("#stagedSay", "It is 440 mm wide and 2 RU.")
+    page.click("#stagedSend")
+    got = invoke("wait_for_person")
+    if got != {"isError": False, "answer": {"type": "message", "text": "It is 440 mm wide and 2 RU."}}:
+        bad.append(f"relay: what the person typed reached the AI as {got}")
+    state("connected")
+    invoke("say", {"text": "I will set the panel from that."})
+    if chat()[said0:] != [["person", "It is 440 mm wide and 2 RU."], ["agent", "I will set the panel from that."]]:
+        bad.append(f"relay: the chat shows {chat()}")
+    stage = invoke("read_stage").get("answer", {})
+    if (stage.get("stage") or {}).get("id") != "panel" or len(stage["stage"].get("instructions", "")) < 100 or stage.get("tools") != PANEL_TOOLS:
+        bad.append(f"relay: read_stage did not give the panel stage's instructions and tools: {str(stage)[:200]}")
+
+    # 5. THE DRAWING FOLLOWS A RELAYED CALL, and a refusal reaches the AI as an
+    # error it can read.
+    at = actions()
+    got = invoke("set_panel", {"width": 440, "height": 88, "depth": 300, "ru": 2, "source": "Datasheet p. 2"})
+    if got.get("isError") is not False:
+        return bad + [f"relay: set_panel through the relay answered {got}"]
+    page.wait_for_selector(f"#stagedDrawing[data-record='{at + 1}']", timeout=READY_MS)
+    width = page.evaluate("() => +document.querySelector('#stagedDrawing image.staged-model')?.getAttribute('width')")
+    if width != 440:
+        bad.append(f"relay: the panel the AI set is drawn {width} mm wide, not 440")
+    got = invoke("add_cutout", {"x": 1})
+    if got.get("isError") is not True or "refused" not in got.get("answer", {}):
+        bad.append(f"relay: a call to a tool that is not open answered {got}")
+
+    # 6. A RELOAD: the switch is remembered, the new page finds the relay again
+    # by itself, and the AI finds the same stage, the same chat, and what the
+    # person typed while it was away.
+    page.fill("#stagedSay", "Make it 2 mm wider.")
+    page.click("#stagedSend")
+    said = chat()
+    page.evaluate("() => window.addStaged.session.saved()")
+    relay["tools"] = None
+    page.reload(wait_until="load")
+    page.wait_for_selector("body[data-staged-ready]", timeout=READY_MS)
+    try:
+        state("relay", 15000)
+    except Exception:
+        return bad + [f"relay: after a reload the page did not find the relay again within 15 s (it says {says()!r})"]
+    if not page.is_checked("#stagedRelayOn"):
+        bad.append("relay: after a reload the switch is off")
+    if not until(lambda: relay["tools"] is not None) or relay["tools"] != given:
+        bad.append(f"relay: after a reload the relay is given {relay['tools']}")
+    if relay["changed"]:
+        bad.append(f"relay: the page changed the relay's tool list under the AI: {relay['changed']}")
+    if (relay["hello"] or {}).get("tabId") != hello.get("tabId"):
+        bad.append("relay: after a reload the page tells the relay it is a different tab")
+    if chat() != said:
+        bad.append(f"relay: after a reload the chat reads {chat()}")
+    got = invoke("wait_for_person")
+    if got.get("answer") != {"type": "message", "text": "Make it 2 mm wider."}:
+        bad.append(f"relay: what was typed before the reload reached the AI as {got}")
+    state("connected")
+
+    # 7. OFF MEANS OFF: nothing more is dialled and the choice is remembered.
+    page.uncheck("#stagedRelayOn")
+    state("off")
+    if page.is_visible("#stagedRelayCommand"):
+        bad.append("relay: the command still shows while the switch is off")
+    if "No AI is connected." not in status() or page.is_disabled("#stagedApiConnect") or (page.text_content("#stagedApiWhy") or ""):
+        bad.append(f"relay: with the switch off the status line reads {status()!r}, or the key form is still held")
+    if page.evaluate("() => { try { return localStorage.getItem('portrayal.add.relay'); } catch { return null; } }") != "off":
+        bad.append("relay: switching off was not remembered")
+    dials = len(relay["dials"])
+    page.wait_for_timeout(9000)
+    if len(relay["dials"]) != dials:
+        bad.append("relay: the page dialled the relay again after it was switched off")
+
+    # 8. ONE AI AT A TIME. Both connections read the same chat, so while the
+    # API key connection (#1990) is connected the relay is off and says why.
+    # The key panel shows its state as #stagedApi[data-connected]; no key and
+    # no provider is needed to stand in for it. The stand-in relay is down
+    # for this: with it up the page passes through "looking" in a few
+    # milliseconds, too briefly to be waited for.
+    relay["up"] = False
+    page.check("#stagedRelayOn")
+    state("looking")
+    page.evaluate("() => { document.getElementById('stagedApi').dataset.connected = 'true'; }")
+    try:
+        state("off", 5000)
+    except Exception:
+        return bad + ["relay: the relay stayed on when the API key connection connected"]
+    if page.is_checked("#stagedRelayOn") or "API key" not in says():
+        bad.append(f"relay: with the API key connected the switch is {'on' if page.is_checked('#stagedRelayOn') else 'off'} and the page says {says()!r}")
+    page.click("#stagedRelayOn")
+    page.wait_for_timeout(300)
+    if page.is_checked("#stagedRelayOn") or page.get_attribute("#stagedRelay", "data-state") != "off":
+        bad.append("relay: the relay could be switched on while the API key connection was connected")
+    page.evaluate("() => { document.getElementById('stagedApi').dataset.connected = 'false'; }")
+    page.check("#stagedRelayOn")
+    state("looking")
+    page.uncheck("#stagedRelayOn")
+    return bad
+
+
+
+# ADD A DEVICE (Portrayal #1989, spec #1984), at add.html since #1998, where
+# it replaced the paste flow of spec #1946. A proposal is built one
+# build stage at a time over the source underlay, by an agent the page hands
+# tools to, and every stage ends in a stage review. No model runs here: a
+# STAND-IN AGENT calls the page's tools (window.addStaged.session, which is
+# what a connection attaches to) and a STAND-IN PERSON types in the chat box
+# and answers the review. The lint and the drawing are the library's own, in
+# Pyodide.
+def datasheet_pdf():
+    """A one-page PDF with words on it: the page a fact is read from."""
+    stream = b"BT /F1 12 Tf 72 700 Td (Dimensions \\(W x H x D\\): 440 x 80 x 300 mm) Tj ET"
+    objs = [b"<< /Type /Catalog /Pages 2 0 R >>",
+            b"<< /Type /Pages /Kids [3 0 R] /Count 1 >>",
+            b"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>",
+            b"<< /Length %d >>\nstream\n%s\nendstream" % (len(stream), stream),
+            b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>"]
+    out, at = b"%PDF-1.4\n", []
+    for n, body in enumerate(objs, 1):
+        at.append(len(out))
+        out += b"%d 0 obj\n%s\nendobj\n" % (n, body)
+    xref = len(out)
+    out += b"xref\n0 %d\n0000000000 65535 f \n" % (len(objs) + 1)
+    out += b"".join(b"%010d 00000 n \n" % a for a in at)
+    out += b"trailer\n<< /Size %d /Root 1 0 R >>\nstartxref\n%d\n%%%%EOF\n" % (len(objs) + 1, xref)
+    return out
+
+
+@extra("add.html builds every stage, from the sources to the audit, with a stand-in agent: the documents read in the tab, the provider notice once, the facts with their pages, the stop and the notice, the figure chosen and aligned by tools, the chat both ways, the drawing after each call, fade and flip, the action list, the stage reviews, the same stage and review after a reload, each opening as it is added with overlap and edge checks, a click on a part naming it in the next message, silkscreen left out by the renderer, library parts placed through the parts check, a shared candidate built in a side run with stage reviews of its own and then placed, the notice once, each review's table, the rear built by the same stages with its own figure and a supply bay, the four other faces stated, the audit with every port beside its source, each face beside its source at one scale and the device in 3D ending in a clean proposal, the whole work downloaded as a zip with no document in it, the request link, the zip reopened in another browser into the same proposal and an old one refused, and an approved stage reopened with only the failing later stages coming back")
+def check_add_staged(page, base):
+    bad = []
+    page.on("pageerror", lambda e: bad.append(f"staged: uncaught {e}"))
+    blocked = []
+    page.on("console", lambda m: blocked.append(m.text[:160]) if "Content Security Policy" in m.text else None)
+    page.set_viewport_size({"width": 1400, "height": 900})
+    page.goto(f"{base}/add.html", wait_until="load")
+    page.wait_for_selector("body[data-staged-ready]", timeout=READY_MS)
+    agent = lambda name, args=None: page.evaluate("([n, a]) => window.addStaged.session.call(n, a ?? {})", [name, args])
+    hears = lambda: page.evaluate("() => window.addStaged.session.next({timeoutMs: 2000})")
+    tools = lambda: [t["name"] for t in page.evaluate("() => window.addStaged.session.tools()")]
+    actions = lambda: page.evaluate("() => window.addStaged.session.record().actions.length")
+    drawn = lambda n: page.wait_for_selector(f"#stagedDrawing[data-record='{n}']", timeout=READY_MS)
+    model = lambda: page.evaluate("""() => { const i = document.querySelector('#stagedDrawing image.staged-model');
+        return i && Object.fromEntries(['x', 'y', 'width', 'height'].map(k => [k, +i.getAttribute(k)])); }""")
+    chat = lambda: page.evaluate("() => [...document.querySelectorAll('#stagedChat .staged-say')].map(n => [n.dataset.from, n.textContent])")
+    review = lambda: page.is_visible("#stagedReview")
+
+    # 0. THE PAGE SAYS AT THE START THAT SUBMITTING NEEDS A GITHUB ACCOUNT
+    # (spec #1984, story 8), nothing can be downloaded or requested yet, and
+    # the page's own policy blocks none of its scripts: the menu's script is a
+    # file here, where the other pages carry it inline (Portrayal #1998).
+    if "GitHub account" not in (page.text_content("#stagedGithub") or "") or not page.is_visible("#stagedGithub"):
+        bad.append("staged: the page does not say at the start that submitting needs a GitHub account")
+    if page.get_attribute("#stagedSubmit", "data-state") != "empty" or not page.is_disabled("#stagedDownload") \
+            or page.get_attribute("#stagedRequest", "href") or page.get_attribute("#stagedRequest", "aria-disabled") != "true":
+        bad.append("staged: with no device named the work can already be downloaded or requested")
+    if blocked:
+        bad.append(f"staged: the page's own Content-Security-Policy blocked {blocked[:3]}")
+    page.click("details.navmenu[data-docs] > summary")
+    page.keyboard.press("Escape")
+    if page.evaluate("document.querySelector('details.navmenu[data-docs]').open"):
+        bad.append("staged: Escape leaves the Docs menu open: the menu's script did not run")
+
+    # 1. THE WORK OPENS ON THE SOURCES STAGE, WITH NO START FORM, AND THE CHAT
+    # GOES BOTH WAYS. Nothing about the device is asked of the person: the
+    # agent names it by a tool of the first stage.
+    if page.query_selector("#stagedStartForm") or page.get_attribute("#stagedStage", "data-stage") != "sources":
+        bad.append("staged: the page does not open on the sources stage with no start form")
+    if tools()[:4] != ["list_sources", "read_page", "look_at_page", "set_device"] or tools()[-1] != "submit_stage_for_review":
+        bad.append(f"staged: the sources stage's tools are {tools()}")
+    page.fill("#stagedSay", "It is a 2 RU switch, 440 mm wide.")
+    page.click("#stagedSend")
+    got = hears()
+    if got != {"type": "message", "text": "It is a 2 RU switch, 440 mm wide."}:
+        bad.append(f"staged: what the person typed reached the agent as {got}")
+    agent("say", {"text": "I will read your documents first."})
+    if chat() != [["person", "It is a 2 RU switch, 440 mm wide."], ["agent", "I will read your documents first."]]:
+        bad.append(f"staged: the chat shows {chat()}")
+
+    # 2. THE PERSON GIVES DOCUMENTS AND IS TOLD ONCE WHERE THE PAGES GO. The
+    # notice comes up with the first document, and the agent reads no page
+    # until the person has pressed OK. The files themselves go nowhere.
+    asked = []
+    page.on("request", lambda r: asked.append((r.method, r.url, r.post_data)))
+    if page.is_visible("#stagedProvider"):
+        bad.append("staged: the provider notice is up before there is a document to read")
+    page.set_input_files("#stagedSource", [
+        {"name": "sheet.pdf", "mimeType": "application/pdf", "buffer": datasheet_pdf()},
+        {"name": "face.png", "mimeType": "image/png", "buffer": underlay_png()}])
+    try:
+        page.wait_for_selector("#stagedSources[data-count='2']", timeout=READY_MS)
+    except Exception:
+        return bad + [f"staged: the documents did not open: {page.text_content('#stagedSourceStatus')!r}"]
+    if not page.is_visible("#stagedProvider") or "sent to your model provider" not in page.text_content("#stagedProvider"):
+        bad.append("staged: with documents added the person is not told the pages go to their model provider")
+    got = agent("read_page", {"document": "sheet.pdf", "page": 1})
+    if "has not been told yet" not in got.get("refused", ""):
+        bad.append(f"staged: a page was read before the person was told where it goes: {got}")
+    page.click("#stagedProviderOk")
+    page.wait_for_selector("#stagedProvider[data-told='true']", state="attached", timeout=READY_MS)
+    if page.is_visible("#stagedProvider"):
+        bad.append("staged: the provider notice stays up after OK")
+    got = agent("list_sources")
+    if got.get("result") != [{"document": "sheet.pdf", "kind": "pdf", "pages": 1}, {"document": "face.png", "kind": "image", "pages": 1}]:
+        bad.append(f"staged: list_sources answers {got}")
+    got = agent("read_page", {"document": "sheet.pdf", "page": 1})
+    if "440 x 80 x 300 mm" not in (got.get("result") or {}).get("text", ""):
+        bad.append(f"staged: read_page did not give the page's words: {got}")
+    # a look is a picture of the page with the numbers that turn a point on it into figure pixels
+    got = (agent("look_at_page", {"document": "face.png", "page": 1, "box": [60, 70, 940, 230]}).get("result") or {})
+    seen = {k: got.get(k) for k in ("box", "width", "height", "reduction", "figure")}
+    if seen != {"box": [60, 70, 940, 230], "width": 880, "height": 160, "reduction": 1, "figure": {"width": 1000, "height": 300}} \
+            or not str((got.get("image") or {}).get("data", "")).startswith("iVBORw0KGgo"):
+        bad.append(f"staged: look_at_page answers {seen} with image {str(got.get('image'))[:60]}")
+    if "no document named" not in agent("read_page", {"document": "missing.pdf", "page": 1}).get("refused", ""):
+        bad.append("staged: a document that was not given is not refused in words")
+
+    # 3. THE FACTS, EACH WITH ITS DOCUMENT AND PAGE, AND WHAT STOPS THE WORK.
+    # A device the library holds and a modular chassis are said by the page
+    # itself, before anything is drawn. Only the modular chassis is a stop: a
+    # device the library holds is a notice, and the person may carry on,
+    # knowing the library's device is used in place of theirs (ADR 0002).
+    held = page.evaluate("async () => { const d = (await (await fetch('/assets/dist/devices.json')).json()).devices[0]; return [d.ns, d.name, d.manufacturer, d.model]; }")
+    named = {"vendor": "acme", "name": "sw-48", "manufacturer": "Acme", "model": "SW-48", "form": "fixed", "document": "sheet.pdf", "page": 1}
+    agent("set_device", {**named, "vendor": held[0], "name": held[1], "manufacturer": held[2], "model": held[3]})
+    try:
+        page.wait_for_selector("#stagedNotices:not([hidden]) [data-notice='in-library']", timeout=READY_MS)
+    except Exception:
+        bad.append(f"staged: a device the library holds ({held[0]}/{held[1]}) is not said to be there")
+    if page.is_visible("#stagedStops") or "used in place of this one" not in (page.text_content("#stagedNotices") or ""):
+        bad.append(f"staged: a device the library holds is shown as a stop, or the person is not told what carrying on means: {page.text_content('#stagedNotices')!r}")
+    agent("set_device", {**named, "form": "modular"})
+    stops = page.evaluate("() => [...document.querySelectorAll('#stagedStops [data-stop]')].map(n => n.dataset.stop)")
+    if stops != ["modular"] or "modular chassis" not in page.text_content("#stagedStops"):
+        bad.append(f"staged: a modular chassis shows the stops {stops}")
+    agent("set_device", named)
+    if page.is_visible("#stagedStops") or page.is_visible("#stagedNotices") or page.text_content("#stagedDevice") != "Acme SW-48":
+        bad.append(f"staged: a new fixed device still shows a stop, or is named {page.text_content('#stagedDevice')!r}")
+    for fact, value in {"part-numbers": "SW-48-AC", "width": "440 mm", "height": "80 mm", "depth": "300 mm",
+                        "rack-units": "2", "power": "150 W"}.items():
+        agent("set_fact", {"fact": fact, "value": value, "document": "sheet.pdf", "page": 1, "where": "the dimensions line"})
+    if "`document` is required" not in agent("set_fact", {"fact": "airflow", "value": "front to back"}).get("refused", ""):
+        bad.append("staged: a fact with no document and page was taken")
+    agent("set_gap", {"fact": "airflow", "note": "no document states a direction"})
+    page.wait_for_selector("#stagedFacts[data-facts='6'][data-gaps='1']", timeout=READY_MS)
+    rows = page.evaluate("() => [...document.querySelectorAll('#stagedFactRows tr')].map(r => [...r.children].map(c => c.textContent))")
+    if ["Power", "150 W", "sheet.pdf, page 1, the dimensions line"] not in rows or rows[0] != ["Manufacturer", "Acme", "sheet.pdf, page 1"]:
+        bad.append(f"staged: the facts table reads {rows}")
+    if page.text_content("#stagedGaps") != "Airflow: no document states a direction" or not page.is_visible("#stagedGapsTitle"):
+        bad.append(f"staged: the gap is shown as {page.text_content('#stagedGaps')!r}")
+    got = agent("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "not open" or review():
+        bad.append(f"staged: the sources stage went to review with no figure settled: {got}")
+
+    # 4. THE AGENT CHOOSES THE FIGURE AND ALIGNS IT. The figure is a 440 x 80 mm
+    # face drawn at 2 px/mm with its top-left at pixel (60, 70). The agent
+    # scales it, proves the scale, gives the panel's outline for the face-on
+    # check and says where the face's corner is. Only then is it drawn, in the
+    # face's millimetres, for the person to look at before anything is built.
+    got = agent("choose_figure", {"document": "face.png", "page": 1, "view": "face-on"})
+    if (got.get("result") or {}).get("figure", {}).get("width") != 1000:
+        return bad + [f"staged: the figure was not chosen: {got}"]
+    page.wait_for_selector("#stagedUnderlayStatus[data-figure='unscaled']", timeout=READY_MS)
+    if page.query_selector("#stagedDrawing .source-underlay"):
+        bad.append("staged: a figure with no scale is drawn")
+    got = agent("underlay_set_scale", {"fit": [{"a": {"x": 60, "y": 70}, "b": {"x": 940, "y": 70}, "mm": 440}],
+                                       "proof": {"a": {"x": 60, "y": 70}, "b": {"x": 60, "y": 230}, "mm": 80}})
+    if not (got.get("ok") and got["result"].get("pxPerMm") == 2 and got["result"]["proof"]["ok"]):
+        bad.append(f"staged: the scale was not fitted and proved: {got}")
+    if agent("underlay_orthographic", {"box": [60, 70, 940, 230], "width": 440, "height": 80}).get("result", {}).get("verdict") != "measure":
+        bad.append("staged: the face-on check did not pass on the panel's outline")
+    agent("underlay_set_origin", {"x": 60, "y": 70})
+    figure_at = lambda: page.evaluate("""() => { const i = document.querySelector('#stagedDrawing svg .source-underlay image');
+        return i && Object.fromEntries(['x', 'y', 'width', 'height'].map(k => [k, +i.getAttribute(k)])); }""")
+    try:
+        page.wait_for_selector("#stagedUnderlayStatus[data-use='measure']", timeout=READY_MS)
+        page.wait_for_selector("#stagedDrawing .source-underlay image", state="attached", timeout=READY_MS)
+    except Exception:
+        return bad + [f"staged: the aligned figure is not drawn: {page.text_content('#stagedUnderlayStatus')!r}"]
+    if figure_at() != {"x": -30, "y": -35, "width": 500, "height": 150}:
+        bad.append(f"staged: the figure is not placed in the face's millimetres: {figure_at()}")
+    if not page.evaluate("() => document.querySelectorAll('#stagedDrawing .underlay-grid line').length"):
+        bad.append("staged: the underlay has no grid")
+    # THE SOURCES REVIEW, and a correction in words: the agent moves the figure.
+    got = agent("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "open":
+        return bad + [f"staged: the sources stage did not open its review: {got}"]
+    page.wait_for_selector("#stagedReview[data-stage='sources']:not([hidden])", timeout=READY_MS)
+    if "document and page" not in page.text_content("#stagedReviewShows"):
+        bad.append(f"staged: the sources review does not say what it shows: {page.text_content('#stagedReviewShows')!r}")
+    if "waiting for its stage review" not in agent("underlay_shift", {"dx": 2}).get("refused", ""):
+        bad.append("staged: the figure was moved while its review was waiting")
+    page.fill("#stagedNotes", "The figure is about 2 mm too far right.")
+    page.click("#stagedSendNotes")
+    got = hears()
+    if got != {"type": "verdict", "stage": "sources", "approved": False, "notes": "The figure is about 2 mm too far right."}:
+        bad.append(f"staged: the notes on the figure reached the agent as {got}")
+    agent("underlay_shift", {"dx": -2})
+    # the page's policy allows no eval, so the drawing is polled, not waited on with a script
+    for _ in range(50):
+        if (figure_at() or {}).get("x") == -32:
+            break
+        page.wait_for_timeout(100)
+    if (figure_at() or {}).get("x") != -32:
+        bad.append(f"staged: the person said 2 mm too far right and the figure is at {figure_at()}")
+    agent("underlay_shift", {"dx": 2})
+    agent("submit_stage_for_review")
+    page.wait_for_selector("#stagedReview[data-stage='sources']:not([hidden])", timeout=READY_MS)
+    page.click("#stagedApprove")
+    got = hears()
+    if got != {"type": "verdict", "stage": "sources", "approved": True, "next": "panel"}:
+        bad.append(f"staged: the approval of the sources reached the agent as {got}")
+    page.wait_for_selector("#stagedStage[data-stage='panel'][data-state='open']", timeout=READY_MS)
+    if tools() != ["set_panel", "underlay_measure", "underlay_status", "submit_stage_for_review"]:
+        bad.append(f"staged: the panel stage's tools are {tools()}")
+    if "approved and protected" not in agent("underlay_shift", {"dx": 2}).get("refused", ""):
+        bad.append("staged: the approved alignment was moved from the panel stage")
+    if agent("underlay_measure", {"a": {"x": 60, "y": 70}, "b": {"x": 60, "y": 230}}).get("result", {}).get("mm") != 80:
+        bad.append("staged: measuring is not a tool of the panel stage")
+    # The documents went nowhere: since they were chosen the page asked only
+    # for static files, by GET, from this site or the Pyodide CDN.
+    if not any("/vendor/pdfjs/" in u for _, u, _ in asked):
+        bad.append("staged: the vendored PDF.js was not what read the PDF")
+    for method, url, body in asked:
+        if url.startswith(("blob:", "data:")):
+            continue
+        if method != "GET" or body or not url.startswith((base + "/", "https://cdn.jsdelivr.net/pyodide/")):
+            bad.append(f"staged: after the documents were chosen the page made a request that could carry them: {method} {url[:120]}")
+
+    # 5. THE DRAWING FOLLOWS EVERY CALL. The model is an image of the library's
+    # own drawing, placed in the face's millimetres: the face's top-left is
+    # (0, 0), and the kit's PROPOSAL band sits above it, at negative y. The
+    # figure the sources stage aligned is under it.
+    at = actions()
+    panel = {"width": 430, "height": 80, "depth": 300, "ru": 2, "source": "Datasheet p. 1"}
+    got = agent("set_panel", panel)
+    if not got.get("ok"):
+        return bad + [f"staged: set_panel was refused: {got}"]
+    drawn(at + 1)
+    first = model()
+    if not first or (first["x"], first["width"], first["y"] + first["height"]) != (0, 430, 80) or first["y"] > 0:
+        bad.append(f"staged: the panel is not drawn at its 430 x 80 mm from the face's top-left: {first}")
+    agent("set_panel", {**panel, "width": 440})
+    drawn(at + 2)
+    if (model() or {}).get("width") != 440:
+        bad.append(f"staged: the drawing did not follow the second call: {model()}")
+    order = page.evaluate("() => [...document.querySelector('#stagedDrawing svg').children].map(n => n.getAttribute('class'))")
+    if order[:2] != ["source-underlay", "staged-model"] or figure_at() != {"x": -30, "y": -35, "width": 500, "height": 150}:
+        bad.append(f"staged: the figure is not under the model: {order}, at {figure_at()}")
+
+    # 6. A FADE AND A QUICK FLIP between the figure and the model, and the
+    # drawing can leave silkscreen out.
+    opacity = lambda: page.evaluate("""() => { const svg = document.querySelector('#stagedDrawing svg');
+        return [+svg.querySelector('.source-underlay').getAttribute('opacity'), +svg.querySelector('.staged-model').getAttribute('opacity')]; }""")
+    page.fill("#stagedFade", "25")
+    if opacity() != [1, 0.5]:
+        bad.append(f"staged: at a quarter fade the figure and the model are at {opacity()}, not [1, 0.5]")
+    page.click("#stagedFlip")
+    ends = [opacity()]
+    page.keyboard.press("f")
+    ends.append(opacity())
+    page.click("#stagedFlip")
+    ends.append(opacity())
+    if ends != [[0, 1], [1, 0], [0, 1]]:
+        bad.append(f"staged: the flip does not jump between the model alone and the figure alone: {ends}")
+    page.fill("#stagedFade", "50")
+    before = page.get_attribute("#stagedDrawing image.staged-model", "href")
+    page.uncheck("#stagedSilk")
+    page.wait_for_selector("#stagedDrawing[data-silkscreen='off']", timeout=READY_MS)
+    if page.get_attribute("#stagedDrawing image.staged-model", "href") == before:
+        bad.append("staged: with silkscreen off the model was not drawn again")
+    # (what leaving it out removes is checked at the silkscreen stage below, where there is printing to leave out)
+    page.check("#stagedSilk")
+    page.wait_for_selector("#stagedDrawing[data-silkscreen='on']", timeout=READY_MS)
+
+    # 7. THE ACTION LIST shows each call of the open stage, and a click
+    # outlines what the call changed. A refused call is listed and outlines
+    # nothing.
+    agent("set_panel", {**panel, "width": -1})
+    drawn(at + 3)
+    rows = page.evaluate("() => [...document.querySelectorAll('#stagedActions button')].map(b => [b.dataset.kind, b.dataset.ok, b.textContent])")
+    want = [["call", "false", "underlay_shift was refused"], ["call", "true", "underlay_measure: 80 mm"],
+            ["call", "true", "set_panel: 430 x 80 x 300 mm, 2 RU, rack"], ["call", "true", "set_panel: 440 x 80 x 300 mm, 2 RU, rack"],
+            ["call", "false", "set_panel was refused"]]
+    if rows != want:
+        bad.append(f"staged: the action list reads {rows}")
+    outline = lambda: page.evaluate("""() => { const r = document.querySelector('#stagedDrawing .staged-highlight rect');
+        return r && [+r.getAttribute('x'), +r.getAttribute('y'), +r.getAttribute('width'), +r.getAttribute('height')]; }""")
+    if outline():
+        bad.append("staged: something is outlined before an action is clicked")
+    page.click(f"#stagedActions button[data-index='{at}']")
+    if outline() != [0, 0, 430, 80]:
+        bad.append(f"staged: clicking the first call outlines {outline()}, not the 430 x 80 panel it set")
+    if "Datasheet p. 1" not in page.text_content("#stagedActionDetail"):
+        bad.append(f"staged: the clicked action does not say its source: {page.text_content('#stagedActionDetail')!r}")
+    page.click(f"#stagedActions button[data-index='{at + 2}']")
+    if outline() or "must be more than 0" not in page.text_content("#stagedActionDetail"):
+        bad.append(f"staged: a refused call outlines {outline()} and says {page.text_content('#stagedActionDetail')!r}")
+
+    # 8. THE PAGE DECIDES WHEN A REVIEW OPENS. A rack device with no rack
+    # units fails the stage's check (lint L125), so asking opens nothing.
+    agent("set_panel", {k: v for k, v in panel.items() if k != "ru"})
+    got = agent("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "not open" or not got["result"].get("failures") or review():
+        bad.append(f"staged: a stage whose check fails was put up for review: {got} shown={review()}")
+    agent("set_panel", {**panel, "width": 442})
+    got = agent("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "open":
+        return bad + [f"staged: a stage whose checks pass did not open its review: {got}"]
+    page.wait_for_selector("#stagedReview[data-stage='panel']:not([hidden])", timeout=READY_MS)
+    if page.get_attribute("#stagedStage", "data-state") != "review" or page.is_disabled("#stagedApprove"):
+        bad.append("staged: the open review does not offer approve")
+    if "source underlay" not in page.text_content("#stagedReviewShows"):
+        bad.append(f"staged: the review does not say what it shows: {page.text_content('#stagedReviewShows')!r}")
+    if "waiting for its stage review" not in agent("set_panel", panel).get("refused", ""):
+        bad.append("staged: the agent changed the panel while its review was waiting")
+    # THE VERDICT REACHES THE AGENT: notes first, and the stage is open again.
+    page.fill("#stagedNotes", "About 2 mm too wide.")
+    page.click("#stagedSendNotes")
+    got = hears()
+    if got != {"type": "verdict", "stage": "panel", "approved": False, "notes": "About 2 mm too wide."}:
+        bad.append(f"staged: the notes reached the agent as {got}")
+    if review() or page.get_attribute("#stagedStage", "data-state") != "open":
+        bad.append("staged: after notes the review is still up, or the stage is not open again")
+    agent("set_panel", panel | {"width": 440})
+    agent("submit_stage_for_review")
+    page.wait_for_selector("#stagedReview:not([hidden])", timeout=READY_MS)
+    page.fill("#stagedSay", "Looks right now.")
+    page.click("#stagedSend")                               # typed, and not yet given to the agent
+    n = actions()
+    drawn(n)
+
+    # 9. A RELOAD RETURNS TO THE SAME STAGE AND THE SAME PENDING REVIEW, with
+    # the chat, the drawing and the figure under it, and nothing asked again.
+    said = chat()
+    page.evaluate("() => window.addStaged.session.saved()")
+    page.reload(wait_until="load")
+    page.wait_for_selector("body[data-staged-ready]", timeout=READY_MS)
+    try:
+        drawn(n)
+        page.wait_for_selector("#stagedDrawing .source-underlay image", state="attached", timeout=READY_MS)
+    except Exception:
+        return bad + [f"staged: after a reload the drawing and its underlay did not come back: {page.text_content('#stagedUnderlayStatus')!r}"]
+    if not review() or page.get_attribute("#stagedReview", "data-stage") != "panel" or page.get_attribute("#stagedStage", "data-state") != "review":
+        bad.append("staged: after a reload the pending stage review is not up")
+    if chat() != said:
+        bad.append(f"staged: after a reload the chat reads {chat()}")
+    if page.is_visible("#stagedProvider") or page.get_attribute("#stagedFacts", "data-facts") != "6" \
+            or page.get_attribute("#stagedSources", "data-count") != "2":
+        bad.append("staged: after a reload the person is told about the provider again, or the facts or the documents are gone")
+    if (model() or {}).get("width") != 440 or page.get_attribute("#stagedUnderlayStatus", "data-figure") != "proved":
+        bad.append(f"staged: after a reload the model is {model()} and the figure is {page.get_attribute('#stagedUnderlayStatus', 'data-figure')}")
+    got = hears()
+    if got != {"type": "message", "text": "Looks right now."}:
+        bad.append(f"staged: what the agent had not been given before the reload reached it as {got}")
+    page.click("#stagedApprove")
+    got = hears()
+    if got != {"type": "verdict", "stage": "panel", "approved": True, "next": "ears"}:
+        bad.append(f"staged: the approval reached the agent as {got}")
+    if review() or page.get_attribute("#stagedStage", "data-stage") != "ears":
+        bad.append("staged: after the approval the review is still up, or the next stage is not open")
+    if "approved and protected" not in agent("set_panel", panel).get("refused", ""):
+        bad.append("staged: an approved stage was changed")
+
+    # 10. THE EARS AND THE KITS (Portrayal #1994). The agent says whether the
+    # ears are built into the face or separate, and the chassis width decides
+    # which can be true: a 440 mm body has no ears in its face.
+    stages = lambda: page.evaluate("() => [...document.querySelectorAll('#stagedStages li')].map(n => [n.dataset.stage, n.dataset.state])")
+    approve = lambda: (page.wait_for_selector("#stagedReview:not([hidden])", timeout=READY_MS), page.click("#stagedApprove"), hears())[2]
+    if tools() != ["set_ears", "add_kit", "remove_kit", "submit_stage_for_review"]:
+        bad.append(f"staged: the ears stage's tools are {tools()}")
+    if stages() != [["sources", "approved"], ["panel", "approved"], ["ears", "open"], ["cutouts", "waiting"],
+                    ["silkscreen", "waiting"], ["components", "waiting"], ["rear-panel", "waiting"], ["rear-cutouts", "waiting"],
+                    ["rear-silkscreen", "waiting"], ["rear-components", "waiting"], ["faces", "waiting"], ["audit", "waiting"]]:
+        bad.append(f"staged: the stage list reads {stages()}")
+    got = agent("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "not open" or "built into the face or separate" not in str(got["result"].get("failures")):
+        bad.append(f"staged: the ears stage went to review with nothing stated: {got}")
+    if "480 mm wide or more" not in agent("set_ears", {"ears": "built-in", "source": "Guide p. 4"}).get("refused", ""):
+        bad.append("staged: ears built into a 440 mm face were taken")
+    got = agent("set_ears", {"ears": "separate", "positions": [{"name": "flush", "at": 0, "default": True}], "source": "Guide p. 4, figure 2"})
+    if not got.get("ok"):
+        bad.append(f"staged: separate ears were refused: {got}")
+    got = agent("add_kit", {"ref": "acme/no-such-kit@1", "supply": "in-box"})
+    got = agent("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "not open" or "L161" not in [f.get("rule") for f in got["result"].get("failures", [])]:
+        bad.append(f"staged: a kit the library does not hold went to review: {got}")
+    agent("remove_kit", {"ref": "acme/no-such-kit@1"})
+    if agent("submit_stage_for_review").get("result", {}).get("review") != "open":
+        return bad + ["staged: the ears stage did not open its review"]
+    page.wait_for_selector("#stagedReview[data-stage='ears']:not([hidden])", timeout=READY_MS)
+    got = approve()
+    if got != {"type": "verdict", "stage": "ears", "approved": True, "next": "cutouts"}:
+        bad.append(f"staged: the approval of the ears reached the agent as {got}")
+
+    # 11. THE CUTOUTS. Each opening appears on the drawing as the agent adds it,
+    # over the source underlay, and a click on the call outlines it. The stage
+    # goes to review only when no two overlap and all lie on the face.
+    page.wait_for_selector("#stagedStage[data-stage='cutouts'][data-state='open']", timeout=READY_MS)
+    href = lambda: page.get_attribute("#stagedDrawing image.staged-model", "href")
+    at, was = actions(), href()
+    if agent("submit_stage_for_review").get("result", {}).get("review") != "not open":
+        bad.append("staged: the cutouts stage went to review with no opening and nothing said about it")
+    row = {"prefix": "p", "count": 4, "x": 40, "y": 30, "w": 14.5, "h": 10, "pitch": 20}
+    got = agent("add_cutout_row", row)
+    at = actions() - 1
+    if (got.get("result") or {}).get("box") != {"x": 40, "y": 30, "w": 74.5, "h": 10} or got["result"].get("count") != 4:
+        return bad + [f"staged: the row of openings was not added: {got}"]
+    drawn(at + 1)
+    if href() == was or not page.query_selector("#stagedDrawing .source-underlay image"):
+        bad.append("staged: the drawing did not follow the openings, or the figure is no longer under them")
+    cut = page.evaluate("""async () => { const v = window.addStaged.session.view();
+        const {renderProposal} = await import('/site/add/kit.js');
+        const face = (await renderProposal(v.files)).faces.front;
+        return ['p1', 'p2', 'p3', 'p4'].filter(id => face.includes(id)).length; }""")
+    if cut != 4:
+        bad.append(f"staged: the library's drawing of the proposal shows {cut} of the 4 openings")
+    page.click(f"#stagedActions button[data-index='{at}']")
+    if outline() != [40, 30, 74.5, 10]:
+        bad.append(f"staged: clicking the row outlines {outline()}, not the box of its four openings")
+    was = href()
+    agent("set_cutout", {"id": "console", "x": 46, "y": 32, "w": 12, "h": 12})          # over p1, and
+    agent("set_cutout", {"id": "usb", "x": 436, "y": 70, "w": 12, "h": 6})              # off the right edge
+    drawn(at + 3)
+    if href() == was:
+        bad.append("staged: one more opening did not change the drawing")
+    got = agent("submit_stage_for_review")
+    found = sorted({(f.get("check"), f.get("rule")) for f in got.get("result", {}).get("failures", [])})
+    if got.get("result", {}).get("review") != "not open" or found != [("cutouts-apart", "L39"), ("cutouts-on-face", "L150")] or review():
+        bad.append(f"staged: openings that overlap and one off the face were not both refused: {found}")
+    agent("move_cutouts", {"ids": ["console"], "dx": 100})
+    agent("remove_cutouts", {"ids": ["usb"]})
+    if agent("submit_stage_for_review").get("result", {}).get("review") != "open":
+        return bad + ["staged: the cutouts did not open their review once they were apart and on the face"]
+    page.wait_for_selector("#stagedReview[data-stage='cutouts']:not([hidden])", timeout=READY_MS)
+    if "Every opening" not in page.text_content("#stagedReviewShows"):
+        bad.append(f"staged: the cutouts review does not say what it shows: {page.text_content('#stagedReviewShows')!r}")
+    # THE REVIEW SHOWS THE STAGE'S TABLE, not only words (Portrayal #1995): every opening by name, place and size
+    table = lambda shows: page.evaluate("""id => [...document.querySelectorAll(`#stagedReviewShows li[data-shows="${id}"] table.staged-shown tr`)]
+        .map(tr => [...tr.children].map(c => c.textContent))""", shows)
+    page.wait_for_selector("#stagedReviewShows[data-shown]", timeout=READY_MS)
+    if table("cutouts-count")[:2] != [["Openings", "5"], ["p1", "rect, 14.5 x 10 mm, at 40, 30 mm"]] or ["console", "rect, 12 x 12 mm, at 146, 32 mm"] not in table("cutouts-count"):
+        bad.append(f"staged: the cutouts review's table reads {table('cutouts-count')}")
+    if page.query_selector("#stagedReview svg"):
+        bad.append("staged: the review box holds a drawing of the proposal as markup")
+
+    # 12. AN APPROVED STAGE CAN BE REOPENED, BY THE PERSON. Looking at the
+    # openings over the figure, the person sees the figure itself lies 2 mm too
+    # far right. Its alignment was approved with the sources stage, so they
+    # reopen that stage: the agent is told, moves the figure, and the stages
+    # after it are kept and checked again.
+    if "no tool named" not in agent("reopen_stage", {"stage": "sources"}).get("refused", ""):
+        bad.append("staged: the agent has a tool that reopens a stage")
+    if page.query_selector("#stagedStages [data-reopen='cutouts']") or not page.query_selector("#stagedStages [data-reopen='sources']"):
+        bad.append("staged: a stage that is not approved offers Reopen, or an approved one does not")
+    page.click("#stagedStages [data-reopen='sources']")
+    got = hears()
+    if {k: got.get(k) for k in ("type", "stage", "closed", "kept")} != {"type": "reopened", "stage": "sources", "closed": "cutouts", "kept": ["panel", "ears"]}:
+        bad.append(f"staged: the reopening reached the agent as {got}")
+    page.wait_for_selector("#stagedStage[data-stage='sources'][data-state='open']", timeout=READY_MS)
+    if review() or stages()[:4] != [["sources", "open"], ["panel", "approved"], ["ears", "approved"], ["cutouts", "waiting"]]:
+        bad.append(f"staged: after the reopening the review is still up, or the stage list reads {stages()}")
+    got = agent("underlay_shift", {"dx": -2})
+    if not got.get("ok"):
+        bad.append(f"staged: the figure could not be moved in the reopened sources stage: {got}")
+    for _ in range(50):
+        if (figure_at() or {}).get("x") == -32:
+            break
+        page.wait_for_timeout(100)
+    if (figure_at() or {}).get("x") != -32 or (model() or {}).get("width") != 440:
+        bad.append(f"staged: the reopened alignment left the figure at {figure_at()} and the model at {model()}")
+    if agent("submit_stage_for_review").get("result", {}).get("review") != "open":
+        return bad + ["staged: the reopened sources stage did not open its review"]
+    page.wait_for_selector("#stagedReview[data-stage='sources']:not([hidden])", timeout=READY_MS)
+    later = lambda: page.evaluate("() => [...document.querySelectorAll('#stagedReviewLater li')].map(n => [n.dataset.stage, n.dataset.passed])")
+    if later() != [["panel", "true"], ["ears", "true"]]:
+        bad.append(f"staged: the review of a reopened stage shows the later stages as {later()}")
+    got = approve()
+    if got != {"type": "verdict", "stage": "sources", "approved": True, "next": "cutouts"}:
+        bad.append(f"staged: the approval of the reopened sources reached the agent as {got}")
+    # the cutouts are as they were, and go to review again in their turn
+    page.wait_for_selector("#stagedStage[data-stage='cutouts'][data-state='open']", timeout=READY_MS)
+    if agent("submit_stage_for_review").get("result", {}).get("review") != "open":
+        return bad + ["staged: the cutouts did not go back to review after the sources were approved again"]
+    got = approve()
+    if got != {"type": "verdict", "stage": "cutouts", "approved": True, "next": "silkscreen"}:
+        bad.append(f"staged: the approval of the cutouts reached the agent as {got}")
+
+    # 13. THE SILKSCREEN (Portrayal #1995), AND POINTING AT A PART. The model is
+    # an image, so each thing the tools made has a clear hit area over it. The
+    # person clicks one to say "this one", and their next message names it.
+    page.wait_for_selector("#stagedStage[data-stage='silkscreen'][data-state='open']", timeout=READY_MS)
+    drawn(actions())
+    hit = lambda kind, part: f"#stagedDrawing .staged-part[data-kind='{kind}'][data-part='{part}']"
+    pointed = lambda: page.evaluate("() => [...document.querySelectorAll('#stagedPointed li')].map(n => [n.dataset.kind, n.dataset.part])")
+    areas = page.evaluate("() => [...document.querySelectorAll('#stagedDrawing .staged-part')].map(n => [n.dataset.kind, n.dataset.part])")
+    if areas != [["cutout", "p1"], ["cutout", "p2"], ["cutout", "p3"], ["cutout", "p4"], ["cutout", "console"]] or not page.is_visible("#stagedPointHint"):
+        bad.append(f"staged: what can be pointed at on the drawing is {areas}, or the page does not say a click points")
+    over = page.evaluate("""() => { const r = document.querySelector("#stagedDrawing .staged-part[data-part='p2']"); const b = r.getBBox();
+        const i = document.querySelector('#stagedDrawing image.staged-model'); return [b.x, b.y, b.width, b.height, r.compareDocumentPosition(i) & 2]; }""")
+    if over != [60, 30, 14.5, 10, 2]:
+        bad.append(f"staged: the hit area of p2 is {over[:4]}, or it does not lie over the model's image")
+    page.click(hit("cutout", "p2"))
+    page.wait_for_selector("#stagedPointed[data-count='1']", timeout=READY_MS)
+    if pointed() != [["cutout", "p2"]] or page.get_attribute(hit("cutout", "p2"), "aria-pressed") != "true":
+        bad.append(f"staged: after a click on p2 the page says it points at {pointed()}")
+    page.focus(hit("cutout", "p3"))
+    page.keyboard.press("Enter")                            # the keyboard points too
+    page.wait_for_selector("#stagedPointed[data-count='2']", timeout=READY_MS)
+    page.click(hit("cutout", "p3"))                         # and a second click takes it back
+    page.wait_for_selector("#stagedPointed[data-count='1']", timeout=READY_MS)
+    page.fill("#stagedSay", "This one is about 1 mm too low.")
+    page.click("#stagedSend")
+    got = hears()
+    if got != {"type": "message", "text": "This one is about 1 mm too low.",
+               "pointed": [{"kind": "cutout", "id": "p2", "says": "the opening p2, 14.5 x 10 mm at 60, 30"}]}:
+        bad.append(f"staged: a message with a part pointed at reached the agent as {got}")
+    if pointed() or "Pointing at the opening p2" not in chat()[-1][1] or page.get_attribute(hit("cutout", "p2"), "aria-pressed") != "false":
+        bad.append(f"staged: after the message the pointing is not used up, or the chat does not show it: {pointed()} {chat()[-1]}")
+
+    if tools()[:5] != ["set_legend", "add_legend_row", "set_mark", "move_legends", "remove_legends"]:
+        bad.append(f"staged: the silkscreen stage's tools are {tools()}")
+    at = actions()
+    got = agent("add_legend_row", {"prefix": "n", "owner": "p", "count": 4, "x": 47.25, "y": 46, "pitch": 20, "size": 2})
+    if (got.get("result") or {}).get("ids") != ["n1", "n2", "n3", "n4"]:
+        return bad + [f"staged: the row of legends was not printed: {got}"]
+    agent("set_legend", {"id": "stray", "text": "9", "x": 47, "y": 36, "for": "p1"})          # inside the opening p1
+    agent("set_legend", {"id": "lost", "text": "AUX", "x": 300, "y": 46, "for": "aux"})       # for an opening there is not
+    got = agent("submit_stage_for_review")
+    found = sorted({(f.get("check"), f.get("rule")) for f in got.get("result", {}).get("failures", [])})
+    if got.get("result", {}).get("review") != "not open" or found != [("silkscreen-on-metal", "L39"), ("silkscreen-owned", None)]:
+        bad.append(f"staged: a legend on an opening and one for no opening were not both refused: {found}")
+    agent("remove_legends", {"ids": ["stray", "lost"]})
+    drawn(at + 5)
+    page.click(f"#stagedActions button[data-index='{at}']")
+    if outline() != [46.65, 44.56, 61.2, 1.64]:
+        bad.append(f"staged: clicking the row of legends outlines {outline()}, not the ink of its four numbers")
+    # LEAVING SILKSCREEN OUT IS THE RENDERER'S (Portrayal #1995): the kit draws the bare panel in this browser,
+    # through its worker, and the page shows that drawing. Nothing is cut out of a drawing on the page.
+    bare = page.evaluate("""async () => { const v = window.addStaged.session.view();
+        const {renderProposal} = await import('/site/add/kit.js');
+        const mark = 'data-class="silkscreen"';
+        const [full, without] = [await renderProposal(v.files), await renderProposal(v.files, {without: ['silkscreen']})];
+        const drawing = await import('/site/add/staged-drawing.js');
+        return [full.faces.front.includes(mark), without.faces.front.includes(mark), without.faces.front.includes('id="cutout:p1"') || without.faces.front.includes('p1'),
+                'withoutSilkscreen' in drawing]; }""")
+    if bare != [True, False, True, False]:
+        bad.append(f"staged: [printing drawn, printing drawn when left out, openings kept, page still strips] = {bare}")
+    ink = lambda: page.evaluate("""async () => { const i = document.querySelector('#stagedDrawing image.staged-model');
+        const img = new Image(); img.src = i.getAttribute('href'); await img.decode();
+        const c = document.createElement('canvas'); c.width = 1760; c.height = 384; const g = c.getContext('2d');
+        g.drawImage(img, 0, 0, c.width, c.height);
+        // the strip under the openings, where the four numbers are printed (y 44 to 47 mm of a face drawn from -16)
+        const d = g.getImageData(160, 240, 320, 16).data; let n = 0;
+        for (let k = 0; k < d.length; k += 4) if (d[k] > 150 && d[k + 1] > 150 && d[k + 2] > 150) n++;
+        return n; }""")
+    with_ink = ink()
+    was = href()
+    page.uncheck("#stagedSilk")
+    page.wait_for_selector("#stagedDrawing[data-silkscreen='off']", timeout=READY_MS)
+    without_ink = ink()
+    page.check("#stagedSilk")
+    page.wait_for_selector("#stagedDrawing[data-silkscreen='on']", timeout=READY_MS)
+    if href() == was or with_ink == 0 or without_ink != 0:
+        bad.append(f"staged: light pixels where the port numbers are printed: {with_ink} with silkscreen, {without_ink} with it left out")
+    if agent("submit_stage_for_review").get("result", {}).get("review") != "open":
+        return bad + ["staged: the silkscreen did not open its review once every legend was beside its opening"]
+    page.wait_for_selector("#stagedReview[data-stage='silkscreen']:not([hidden])", timeout=READY_MS)
+    page.wait_for_selector("#stagedReviewShows[data-shown]", timeout=READY_MS)
+    if table("legends-list")[:2] != [["Legends and marks", "4"], ["n1", '"1", 2 mm type, at 47.25, 46 mm, for p1']]:
+        bad.append(f"staged: the silkscreen review's table reads {table('legends-list')}")
+    got = approve()
+    if got != {"type": "verdict", "stage": "silkscreen", "approved": True, "next": "components"}:
+        bad.append(f"staged: the approval of the silkscreen reached the agent as {got}")
+
+    # 14. THE COMPONENTS (Portrayal #1995). Library parts go into the openings
+    # through the parts check; a port whose standard the library lacks is a
+    # shared candidate, built here and marked, and the person is told once
+    # that it may be redrawn. An opening left empty holds the stage back.
+    page.wait_for_selector("#stagedStage[data-stage='components'][data-state='open']", timeout=READY_MS)
+    if "parts check has not run" not in agent("fill_cutouts", {"ids": ["p1"], "ref": "std/sfp@1"}).get("refused", ""):
+        bad.append("staged: a part was placed before the parts check ran")
+    if page.is_visible("#stagedCandidate"):
+        bad.append("staged: the shared-candidate notice is up before there is a candidate")
+    got = agent("check_parts", {"list": "vendor: Acme\nmodel: SW-48\n- port: sfp | count: 3 | form: single | face: front\n"
+                                        "- port: osfp-xd | count: 2 | form: single | face: front\n"}).get("result") or {}
+    if [(l.get("group"), l.get("ref")) for l in got.get("lines", [])] != [("in-library", "std/sfp@1"), ("shared-candidate", "acme/osfp-xd@1")]:
+        return bad + [f"staged: the parts check on the page answers {[(l.get('group'), l.get('ref')) for l in got.get('lines', [])]}"]
+    page.wait_for_selector("#stagedCandidate:not([hidden])", timeout=READY_MS)
+    if "redraw it after you submit" not in page.text_content("#stagedCandidate") or "acme/osfp-xd@1, in place of osfp-xd" not in page.text_content("#stagedCandidateList"):
+        bad.append(f"staged: the person is not told a shared candidate may be redrawn: {page.text_content('#stagedCandidate')!r}")
+    page.click("#stagedCandidateOk")
+    page.wait_for_selector("#stagedCandidate[data-told='true']", state="attached", timeout=READY_MS)
+    if page.is_visible("#stagedCandidate"):
+        bad.append("staged: the shared-candidate notice stays up after OK")
+    agent("set_group", {"id": "sfp-plus", "term": "Port", "role": "traffic", "attrs": {"media": "sfp-plus", "speed": "10g"}})
+    at = actions()
+    got = agent("fill_cutouts", {"ids": ["p1", "p2", "p3"], "ref": "std/sfp@1", "group": "sfp-plus"})
+    if (got.get("result") or {}).get("box") != {"x": 40, "y": 30, "w": 54.5, "h": 10}:
+        return bad + [f"staged: three cages were not centred in their openings from the library's own size: {got}"]
+    drawn(at + 1)
+    got = agent("submit_stage_for_review")
+    found = sorted({(f.get("check"), f.get("rule")) for f in got.get("result", {}).get("failures", [])})
+    said = " ".join(f.get("message", "") for f in got.get("result", {}).get("failures", []))
+    if got.get("result", {}).get("review") != "not open" or ("components-in-cutouts", "L39") not in found or "cutout p4 has nothing in it" not in said:
+        bad.append(f"staged: openings left with nothing in them did not hold the components back: {found}")
+    agent("place_component", {"id": "p4", "ref": "acme/osfp-xd@1", "x": 100, "y": 30})
+    agent("place_component", {"id": "console", "ref": "acme/osfp-xd@1", "x": 144.75, "y": 33})
+    got = agent("submit_stage_for_review")
+    if "components-parts-checked" not in [f.get("check") for f in got.get("result", {}).get("failures", [])]:
+        bad.append(f"staged: a shared candidate with no contract and skin went to review: {got.get('result', {}).get('failures')}")
+    # 14b. THE CANDIDATE IS BUILT IN A SIDE RUN (Portrayal #1997): stages of its
+    # own inside this one, each with a stage review. The components stage waits,
+    # the page says which part the open stage is of, and each review shows the
+    # part alone, as an image. After the last approval the work is back here.
+    got = agent("build_component", {"ref": "acme/osfp-xd@1"})
+    if (got.get("result") or {}).get("marks") != ["shared candidate", "new standard needed"] or got["result"].get("stage") != "part-body":
+        return bad + [f"staged: the side run for the candidate did not open with its marks: {got}"]
+    page.wait_for_selector("#stagedStage[data-stage='part-body'][data-part='acme/osfp-xd@1'][data-state='open']", timeout=READY_MS)
+    if "acme/osfp-xd@1" not in page.text_content("#stagedStageTitle"):
+        bad.append(f"staged: the heading of a part's stage does not name the part: {page.text_content('#stagedStageTitle')!r}")
+    if stages()[5] != ["components", "paused"] or "waiting while a part is built" not in page.text_content("#stagedStages li[data-stage='components']"):
+        bad.append(f"staged: the components stage is not shown waiting for the part: {stages()[5]}")
+    runs = lambda: page.evaluate("""() => [...document.querySelectorAll('#stagedRunList > li')].map(n => [n.dataset.part, n.dataset.state,
+        [...n.querySelectorAll('.staged-run-stages li')].map(x => [x.dataset.stage, x.dataset.state])])""")
+    if runs() != [["acme/osfp-xd@1", "open", [["part-body", "open"], ["part-face", "waiting"]]]]:
+        bad.append(f"staged: the parts built for this device are listed as {runs()}")
+    if tools() != ["set_part_body", "set_part_element", "remove_part_elements", "drop_component", "submit_stage_for_review"]:
+        bad.append(f"staged: the tools of the part's first stage are {tools()}")
+    if "waits while the part acme/osfp-xd@1 is built" not in agent("set_group", {"id": "x", "term": "Port", "role": "traffic"}).get("refused", ""):
+        bad.append("staged: a tool of the components stage ran while a part was being built")
+    got = agent("submit_stage_for_review")
+    if [f.get("check") for f in got.get("result", {}).get("failures", [])] != ["part-stated"]:
+        bad.append(f"staged: a part with nothing stated went to review: {got.get('result')}")
+    agent("set_part_body", {"class": "port", "w": 14.5, "h": 10, "description": "A made-up OSFP-XD cage cutout, for the staged page's check.",
+                            "source": "a check's fixture; no document states it", "confidence": "estimated"})
+    agent("set_part_element", {"id": "opening", "x": 0, "y": 0, "w": 14.5, "h": 10, "class": "cutout"})
+    got = agent("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "open":
+        return bad + [f"staged: the part's body did not open its review under the library's own lint: {got.get('result', {}).get('failures')}"]
+    page.wait_for_selector("#stagedReview[data-stage='part-body'][data-part='acme/osfp-xd@1']:not([hidden])", timeout=READY_MS)
+    page.wait_for_selector("#stagedReviewShows[data-shown]", timeout=READY_MS)
+    if "acme/osfp-xd@1, shown alone" not in page.text_content("#stagedReviewPart"):
+        bad.append(f"staged: the review of a part does not say which part it is of: {page.text_content('#stagedReviewPart')!r}")
+    # the picture is an image of the part's skin, and it really draws: the dark opening fills it
+    picture = lambda shows: page.evaluate("""async id => { const i = document.querySelector(`#stagedReviewShows li[data-shows="${id}"] img.staged-part-picture`);
+        if (!i) return null; await i.decode();
+        const c = document.createElement('canvas'); c.width = 145; c.height = 100; const g = c.getContext('2d');
+        g.drawImage(i, 0, 0, c.width, c.height);
+        const d = g.getImageData(0, 0, c.width, c.height).data; let dark = 0, purple = 0;
+        for (let k = 0; k < d.length; k += 4) { if (d[k] < 60 && d[k + 1] < 60 && d[k + 2] < 60) dark++; if (d[k] > 100 && d[k + 2] > 150 && d[k + 1] < 120) purple++; }
+        return {src: i.src.slice(0, 5), dark, purple, total: c.width * c.height, markup: !!document.querySelector('#stagedReviewShows svg')}; }""", shows)
+    got = picture("part-outline")
+    if not got or got["src"] != "blob:" or got["markup"] or got["dark"] < 0.9 * got["total"] or got["purple"]:
+        bad.append(f"staged: the body's review does not show the bare part as an image: {got}")
+    if table("part-figures") != [["Part", "acme/osfp-xd@1, a component that is placed"],
+                                 ["Shared candidate", "in place of osfp-xd: shared candidate, new standard needed"], ["Class", "port"],
+                                 ["Size", "14.5 x 10 mm"], ["Source", "a check's fixture; no document states it (estimated)"],
+                                 ["Element opening", "cutout, 14.5 x 10 mm, at 0, 0 mm"]]:
+        bad.append(f"staged: the body review's table reads {table('part-figures')}")
+    got = approve()
+    if got != {"type": "verdict", "stage": "part-body", "part": "acme/osfp-xd@1", "approved": True, "next": "part-face"}:
+        bad.append(f"staged: the approval of the part's body reached the agent as {got}")
+    page.wait_for_selector("#stagedStage[data-stage='part-face'][data-state='open']", timeout=READY_MS)
+    if "approved and protected" not in agent("set_part_body", {"class": "port", "w": 20, "h": 10, "description": "x", "source": "x"}).get("refused", ""):
+        bad.append("staged: the part's approved body could be changed from its next stage")
+    if [f.get("check") for f in agent("submit_stage_for_review").get("result", {}).get("failures", [])] != ["part-drawn"]:
+        bad.append("staged: a part with nothing drawn on its face went to review")
+    agent("draw_part_shape", {"id": "collar", "shape": "path", "x": 0, "y": 0, "stroke": "#8a4fd0", "width": 1.4,
+                              "path": "M 0.7 0.7 h 13.1 v 8.6 h -13.1 z"})
+    if agent("submit_stage_for_review").get("result", {}).get("review") != "open":
+        return bad + ["staged: the part's face did not open its review"]
+    page.wait_for_selector("#stagedReview[data-stage='part-face']:not([hidden])", timeout=READY_MS)
+    page.wait_for_selector("#stagedReviewShows[data-shown]", timeout=READY_MS)
+    got = picture("part-drawing")
+    if not got or got["purple"] < 0.15 * got["total"] or got["dark"] < 0.4 * got["total"]:
+        bad.append(f"staged: the face's review does not show the collar drawn on the part: {got}")
+    if table("part-shapes") != [["Shapes and texts", "1"], ["collar", "a path, at 0, 0 mm, outlined #8a4fd0"]]:
+        bad.append(f"staged: the face review's table reads {table('part-shapes')}")
+    got = approve()
+    if (got.get("stage"), got.get("part"), got.get("next"), got.get("built")) != ("part-face", "acme/osfp-xd@1", "components", {"part": "acme/osfp-xd@1", "run": "component"}):
+        bad.append(f"staged: the approval that finishes the part reached the agent as {got}")
+    page.wait_for_selector("#stagedStage[data-stage='components'][data-state='open']", timeout=READY_MS)
+    if runs() != [["acme/osfp-xd@1", "built", [["part-body", "approved"], ["part-face", "approved"]]]] \
+            or page.locator("#stagedRunList [data-reopen-part]").count() != 2:
+        bad.append(f"staged: the built part is listed as {runs()}, or its stages cannot be reopened")
+    if "The part is built." not in chat()[-1][1]:
+        bad.append(f"staged: the chat does not say the part is built: {chat()[-1]}")
+    boxes = page.evaluate("() => window.addStaged.session.view().files.map(f => f.box)")
+    if boxes != ["device", "component", "skin"]:
+        bad.append(f"staged: the built part does not travel with the proposal: {boxes}")
+    drawn(actions())
+    areas = page.evaluate("() => [...document.querySelectorAll('#stagedDrawing .staged-part')].map(n => n.dataset.kind)")
+    if areas.count("component") != 5 or areas.index("component") < len(areas) - 5:
+        bad.append(f"staged: the parts are not the last, topmost hit areas: {areas}")
+    page.click(hit("component", "p1"))
+    page.wait_for_selector("#stagedPointed[data-count='1']", timeout=READY_MS)
+    if "the part p1, std/sfp@1, at 40, 30" not in page.text_content("#stagedPointed"):
+        bad.append(f"staged: a click on a placed part points at {page.text_content('#stagedPointed')!r}")
+    page.click("#stagedPointed button")
+    got = agent("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "open":
+        return bad + [f"staged: the components did not open their review; an opening backed by no standard is allowed on a part marked for one: {got.get('result', {}).get('failures')}"]
+    page.wait_for_selector("#stagedReview[data-stage='components']:not([hidden])", timeout=READY_MS)
+    page.wait_for_selector("#stagedReviewShows[data-shown]", timeout=READY_MS)
+    rows = table("components-list")
+    if rows[:2] != [["Parts", "5"], ["Group sfp-plus", "Port, traffic, numbered from 1"]] \
+            or ["Shared candidate", "acme/osfp-xd@1, in place of osfp-xd: shared candidate, new standard needed"] not in rows:
+        bad.append(f"staged: the components review's table reads {rows}")
+    told = page.text_content("#stagedReviewNotices [data-notice='shared-candidate']") or ""
+    if "may be redrawn after the proposal is submitted" not in told or "your choice to carry on" in told:
+        bad.append(f"staged: the components review says of the shared candidate: {told!r}")
+    got = approve()
+    if got != {"type": "verdict", "stage": "components", "approved": True, "next": "rear-panel"}:
+        bad.append(f"staged: the approval of the components reached the agent as {got}")
+
+    # 14b. THE REAR FACE, THE OTHER FOUR FACES AND THE AUDIT (Portrayal #1996).
+    # The rear is built by the front's stages again, after the front, with a
+    # figure of its own; a supply slot is a bay filled from the library. The
+    # four other faces are stated in one stage. The audit lists every port by
+    # name beside its source, shows each face beside its source over the same
+    # millimetres and the device in 3D, and a build that passes it is a clean
+    # proposal. Every check is the library's own lint, in this browser.
+    page.wait_for_selector("#stagedStage[data-stage='rear-panel'][data-state='open']", timeout=READY_MS)
+    page.wait_for_selector("#stagedDrawing[data-face='rear']", timeout=READY_MS)
+    if page.get_attribute("#stagedFaces button[data-face='rear']", "aria-pressed") != "true" or page.query_selector("#stagedDrawing .source-underlay"):
+        bad.append("staged: the drawing did not turn to the rear, or it shows the front's figure under a rear that has none")
+    if "choose_figure" not in tools() or "leave_face_out" not in tools() or "set_cutout" in tools():
+        bad.append(f"staged: the stage that opens the rear offers {tools()}")
+    got = agent("choose_figure", {"document": "face.png", "page": 1, "figure": "rear view", "view": "face-on"})
+    if (got.get("result") or {}).get("face") != "rear":
+        return bad + [f"staged: the rear's figure was not chosen for the rear: {got}"]
+    agent("underlay_set_scale", {"fit": [{"a": {"x": 60, "y": 70}, "b": {"x": 940, "y": 70}, "mm": 440}],
+                                 "proof": {"a": {"x": 60, "y": 70}, "b": {"x": 60, "y": 230}, "mm": 80}})
+    agent("underlay_orthographic", {"box": [60, 70, 940, 230], "width": 440, "height": 80})
+    agent("underlay_set_origin", {"x": 60, "y": 70})
+    drawn(actions())
+    page.wait_for_selector("#stagedUnderlayStatus[data-figure='proved'][data-use='measure']", timeout=READY_MS)
+    page.wait_for_selector("#stagedDrawing svg .source-underlay image", state="attached", timeout=READY_MS)
+    page.wait_for_selector("#stagedDrawing image.staged-model", state="attached", timeout=READY_MS)
+    rear_at = figure_at()
+    # the rear's figure lies where the rear's own alignment put it; the front's is where the front's left it
+    page.click("#stagedFaces button[data-face='front']")
+    page.wait_for_selector("#stagedDrawing[data-face='front'] .staged-part[data-part='p1']", state="attached", timeout=READY_MS)
+    if (rear_at or {}).get("x") != -30 or (figure_at() or {}).get("x") != -32:
+        bad.append(f"staged: the rear's figure lies at {rear_at} and the front's at {figure_at()}: each face keeps its own")
+    page.click("#stagedFaces button[data-face='rear']")
+    page.wait_for_selector("#stagedDrawing[data-face='rear']", timeout=READY_MS)
+    if agent("submit_stage_for_review").get("result", {}).get("review") != "open":
+        return bad + ["staged: the rear's first stage did not open its review with the figure aligned"]
+    page.wait_for_selector("#stagedReview[data-stage='rear-panel']:not([hidden])", timeout=READY_MS)
+    got = approve()
+    if got != {"type": "verdict", "stage": "rear-panel", "approved": True, "next": "rear-cutouts"}:
+        bad.append(f"staged: the approval of the rear's first stage reached the agent as {got}")
+    agent("no_cutouts", {"reason": "The rear is one supply slot and a blank plate, install guide figure 6."})
+    agent("submit_stage_for_review")
+    if approve().get("next") != "rear-silkscreen":
+        return bad + ["staged: the rear's cutouts were not approved"]
+    agent("set_legend", {"id": "psu-label", "text": "PSU 1", "x": 393.6, "y": 18, "size": 1.6, "for": "psu-1"})
+    agent("submit_stage_for_review")
+    if approve().get("next") != "rear-components":
+        return bad + ["staged: the rear's silkscreen was not approved"]
+    got = agent("check_parts", {"list": "vendor: Acme\nmodel: SW-48\n- part: common/psu-ac-650 | count: 1 | face: rear\n"}).get("result") or {}
+    if [(l.get("group"), l.get("ref")) for l in got.get("lines", [])] != [("in-library", "common/psu-ac-650@3")]:
+        return bad + [f"staged: the parts check for the rear answers {got.get('lines')}"]
+    agent("set_group", {"id": "psus", "term": "PSU", "role": "service"})
+    at = actions()
+    got = agent("set_bay", {"id": "psu-1", "x": 366.6, "y": 20, "w": 54, "h": 40, "accepts": ["common/psu-ac-650@3"],
+                            "default": "common/psu-ac-650@3", "group": "psus", "number": 1})
+    if (got.get("result") or {}).get("face") != "rear":
+        return bad + [f"staged: the supply bay was not written on the rear: {got}"]
+    drawn(at + 1)
+    page.click(f"#stagedActions button[data-index='{at}']")
+    areas = page.evaluate("() => [...document.querySelectorAll('#stagedDrawing .staged-part')].map(n => [n.dataset.kind, n.dataset.part])")
+    if outline() != [366.6, 20, 54, 40] or areas != [["legend", "psu-label"], ["bay", "psu-1"]]:
+        bad.append(f"staged: on the rear the bay is outlined at {outline()} and what can be pointed at is {areas}")
+    got = agent("submit_stage_for_review")
+    if got.get("result", {}).get("review") != "open":
+        return bad + [f"staged: the rear's components did not open their review: {got.get('result', {}).get('failures')}"]
+    page.wait_for_selector("#stagedReview[data-stage='rear-components']:not([hidden])", timeout=READY_MS)
+    page.wait_for_selector("#stagedReviewShows[data-shown]", timeout=READY_MS)
+    if ["psu-1", "a bay 54 x 40 mm, PSU 1 of psus, with common/psu-ac-650@3 in it, at 366.6, 20 mm"] not in table("components-list"):
+        bad.append(f"staged: the rear's components review reads {table('components-list')}")
+    if approve().get("next") != "faces":
+        return bad + ["staged: the rear's components were not approved"]
+
+    page.wait_for_selector("#stagedStage[data-stage='faces'][data-state='open']", timeout=READY_MS)
+    page.wait_for_selector("#stagedDrawing[data-face='front']", timeout=READY_MS)        # the work left the rear, and so did the drawing
+    searched = "No view of this face in the datasheet or the install guide; every figure caption on pages 1 to 12 was read."
+    for face in ("top", "bottom", "left", "right"):
+        agent("state_face", {"face": face, "empty": searched})
+    if agent("submit_stage_for_review").get("result", {}).get("review") != "open":
+        return bad + ["staged: the four other faces did not open their review once each was stated"]
+    page.wait_for_selector("#stagedReviewShows[data-shown]", timeout=READY_MS)
+    if table("faces-list")[:1] != [["Top", f"440 x 300 mm. {searched}"]] or len(table("faces-list")) != 4:
+        bad.append(f"staged: the review of the four other faces reads {table('faces-list')}")
+    if approve().get("next") != "audit":
+        return bad + ["staged: the four other faces were not approved"]
+
+    page.wait_for_selector("#stagedStage[data-stage='audit'][data-state='open']", timeout=READY_MS)
+    got = agent("submit_stage_for_review").get("result", {})
+    if [f.get("check") for f in got.get("failures", [])] != ["audit-ports-cited", "audit-clean"] or page.is_visible("#stagedAudit"):
+        bad.append(f"staged: an audit with no port cited and nothing said of how it is finished answers {got.get('failures')}")
+    agent("cite_ports", {"face": "front", "ids": ["p1", "p2", "p3"], "document": "sheet.pdf", "page": 1, "where": "the port table"})
+    agent("finish_proposal", {"maturity": "modelled"})
+    got = agent("submit_stage_for_review").get("result", {})
+    if got.get("review") != "open" or got.get("passed") is not True:
+        return bad + [f"staged: the audit did not pass on a whole device: {got.get('failures')}"]
+    page.wait_for_selector("#stagedReview[data-stage='audit']:not([hidden])", timeout=READY_MS)
+    page.wait_for_selector("#stagedReviewShows[data-shown]", timeout=4 * READY_MS)
+    rows = table("ports-by-name")
+    if rows[:2] != [["Port", "Where", "Part", "Source"], ["Port 1", "p1, on the front face", "std/sfp@1", "sheet.pdf, page 1, the port table"]] or len(rows) != 4:
+        bad.append(f"staged: the audit's ports read {rows}")
+    # each face beside its source, over the same millimetres: the source is cut to the box the face's own drawing has
+    pairs = page.evaluate("""() => [...document.querySelectorAll('#stagedAuditFaces .staged-pair')].map(p => {
+        const img = p.querySelector('figure img'), src = p.querySelector("figure[data-source='matched'] svg");
+        const fig = src?.querySelector('.source-underlay image');
+        const a = img.getBoundingClientRect(), b = src?.getBoundingClientRect();
+        return [p.dataset.face, p.dataset.figure, src?.getAttribute('viewBox'), Math.abs(img.naturalWidth / img.naturalHeight - 440 / 96) < 0.02,
+                !!b && Math.abs(a.width - b.width) < 1 && Math.abs(a.height - b.height) < 1, fig && [+fig.getAttribute('x'), +fig.getAttribute('width')]];
+    })""")
+    # a 440 x 80 mm face is drawn from 16 mm above its top edge, where its band is: both pictures hold that box,
+    # at one size on the page, and each face's figure lies where that face's own alignment put it
+    want = [["front", "matched", "0 -16 440 96", True, True, [-32, 500]],
+            ["rear", "matched", "0 -16 440 96", True, True, [-30, 500]]]
+    if pairs != want or not page.is_visible("#stagedAudit") or page.get_attribute("#stagedAudit", "data-faces") != "2":
+        bad.append(f"staged: the audit's faces beside their sources are {pairs}: [face, figure, the source's box, the face's image has that shape, same size on the page, where the figure lies]")
+    # the device in 3D, built by the viewer the site already has, from the same drawing
+    try:
+        page.wait_for_selector("#staged3d[data-device='sw-48'] canvas", timeout=4 * READY_MS)
+    except Exception:
+        return bad + [f"staged: the audit did not build the device in 3D: {page.text_content('#staged3dSays')!r}"]
+    canvas = page.evaluate("() => { const c = document.querySelector('#staged3d canvas'); return [c.width > 100, c.height > 100]; }")
+    state = table("proposal-state")
+    fin = page.evaluate("() => { const f = window.addStaged.session.view().finished; return [f.maturity, f.clean, Object.values(f.faces).join(' ')]; }")
+    if canvas != [True, True] or state[:2] != [["Finished as", "modelled: a clean proposal"], ["Missing", "nothing"]] \
+            or fin != ["modelled", True, "built built stated stated stated stated"] or page.is_visible("#staged3dSays"):
+        bad.append(f"staged: the audit's 3D canvas is {canvas}, its state reads {state[:2]} and the session says {fin}")
+    if "maturity: modelled" not in page.evaluate("() => window.addStaged.session.view().files[0].text"):
+        bad.append("staged: the proposal the audit passed does not say it is modelled")
+    got = approve()
+    if got != {"type": "verdict", "stage": "audit", "approved": True, "next": None}:
+        bad.append(f"staged: the approval of the audit reached the agent as {got}")
+    page.wait_for_selector("#stagedStage[data-state='done']", timeout=READY_MS)
+    if page.is_visible("#stagedAudit") or page.query_selector("#staged3d canvas"):
+        bad.append("staged: the audit's faces and its 3D view stay up after the review is answered")
+
+    # 14c. DOWNLOAD AND SUBMIT (Portrayal #1998). The whole work is one zip:
+    # the proposal as the library lays it out, the action record, the stage
+    # reviews and the citations, and none of the documents. The request is a
+    # link to the device-request form, which the page never posts. The zip,
+    # opened in a browser that has never seen the work, replays into the same
+    # proposal at the same stage; one of another format is refused in words.
+    page.wait_for_selector("#stagedSubmit[data-state='clean']", timeout=READY_MS)
+    owed = page.evaluate("() => [...document.querySelectorAll('#stagedSubmitOwed li')].map(n => [n.dataset.owed, n.textContent])")
+    if "clean proposal" not in page.text_content("#stagedSubmitSays") \
+            or ["candidate", "Shared candidate: acme/osfp-xd@1, in place of osfp-xd. A maintainer may redraw it."] not in owed \
+            or ["standard", "New standard needed: osfp-xd."] not in owed:
+        bad.append(f"staged: a clean proposal's submit panel reads {page.text_content('#stagedSubmitSays')!r} and lists {owed}")
+    # WHAT THE VISITOR TYPED IS LEFT OUT UNLESS THEY ASK. The zip goes on a
+    # public issue. With the box unticked the zip has no chat.json, and the
+    # page and the request both say the chat is left out; ticked, it travels,
+    # and both say so.
+    def request_notes():
+        return urllib.parse.parse_qs(urllib.parse.urlsplit(page.get_attribute("#stagedRequest", "href") or "").query).get("notes", [""])[0]
+    left_out = "What was typed in the chat on the page is left out."
+    if page.is_checked("#stagedIncludeChat") or left_out not in page.text_content("#stagedSubmitHow") or left_out not in request_notes():
+        bad.append(f"staged: the chat is not left out by default, or the page does not say so: {page.text_content('#stagedSubmitHow')!r}")
+    with page.expect_download(timeout=READY_MS) as bare_zip:
+        page.click("#stagedDownload")
+    bare_bytes = pathlib.Path(bare_zip.value.path()).read_bytes()
+    with zipfile.ZipFile(io.BytesIO(bare_bytes)) as z:
+        bare = {n: z.read(n).decode() for n in z.namelist()}
+    typed = page.evaluate("() => window.addStaged.session.view().chat.filter(c => c.from === 'person').map(c => c.text)")
+    if "chat.json" in bare or json.loads(bare["submission.json"]).get("chat") is not False or left_out not in bare["SUBMISSION.md"] \
+            or not typed or any(t in "".join(v for n, v in bare.items() if n != "record.json") for t in typed):
+        bad.append(f"staged: a zip downloaded with the box unticked holds the chat, or does not say it is left out: {sorted(bare)}")
+    page.check("#stagedIncludeChat")
+    included = "It also holds what was typed in the chat on the page"
+    if included not in page.text_content("#stagedSubmitHow") or included not in request_notes():
+        bad.append(f"staged: with the box ticked the page or the request does not say the chat is included: {page.text_content('#stagedSubmitHow')!r}")
+    with page.expect_download(timeout=READY_MS) as got_zip:
+        page.click("#stagedDownload")
+    if got_zip.value.suggested_filename != "acme-sw-48-proposal.zip":
+        bad.append(f"staged: the work downloads as {got_zip.value.suggested_filename!r}")
+    zip_bytes = pathlib.Path(got_zip.value.path()).read_bytes()
+    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as z:
+        zipped = {n: z.read(n).decode() for n in z.namelist()}
+    want = {"SUBMISSION.md", "submission.json", "record.json", "chat.json", "devices/acme/sw-48/device.yaml",
+            "components/acme/osfp-xd/v1/contract.yaml", "components/acme/osfp-xd/v1/skins/default.svg"}
+    if set(zipped) != want:
+        return bad + [f"staged: the zip holds {sorted(zipped)}"]
+    # no document goes in: not as an entry, and not as the bytes of one inside the record
+    if any(n.endswith((".pdf", ".png")) for n in zipped) or "%PDF" in "".join(zipped.values()) or len(zip_bytes) > 400_000:
+        bad.append(f"staged: the zip seems to hold a document: {sorted(zipped)}, {len(zip_bytes)} bytes")
+    sub = json.loads(zipped["submission.json"])
+    record = json.loads(zipped["record.json"])
+    live = page.evaluate("() => [window.addStaged.session.record(), window.addStaged.session.view().files.map(f => f.text)]")
+    if record != live[0] or zipped["devices/acme/sw-48/device.yaml"] != live[1][0]:
+        bad.append("staged: the zip's record or its device file is not the session's")
+    figures = [(f["face"], f["document"], f["page"], f["use"], bool(f["scale"] and f["scale"]["fit"] and f["scale"]["proof"])) for f in sub["citations"]["figures"]]
+    if (sub["format"], sub["record"], sub["finished"]["clean"], [c["ref"] for c in sub["sharedCandidates"]], sub["newStandards"]) \
+            != (1, 3, True, ["acme/osfp-xd@1"], ["osfp-xd"]) \
+            or figures != [("front", "face.png", 1, "measure", True), ("rear", "face.png", 1, "measure", True)] \
+            or [(p_["id"], p_["document"], p_["page"]) for p_ in sub["citations"]["ports"]] != [(f"p{n}", "sheet.pdf", 1) for n in (1, 2, 3)] \
+            or not sub["reviews"] or sub["reviews"][-1]["stage"] != "audit":
+        bad.append(f"staged: submission.json reads {json.dumps({k: sub[k] for k in ('format', 'record', 'finished', 'sharedCandidates', 'newStandards')})}, "
+                   f"its figures {figures} and its last review {sub['reviews'][-1:]}")
+    # the facts the documents gave are in the device file a maintainer is handed
+    device_text = zipped["devices/acme/sw-48/device.yaml"]
+    if "\n  facts:\n" not in device_text or "\n  front-face:\n" not in device_text or "\nreferences:\n" not in device_text:
+        bad.append("staged: the zipped device.yaml does not carry the facts, how the front was checked, or its references")
+    for said in ("# Acme SW-48: a proposal from portrayal.dev's Add a device page", "a clean proposal", "## Shared candidates", "## Stage reviews"):
+        if said not in zipped["SUBMISSION.md"]:
+            bad.append(f"staged: SUBMISSION.md does not say {said!r}")
+    # the request: a link to the form, filled in, that the visitor follows; the page itself sends nothing
+    href = page.get_attribute("#stagedRequest", "href") or ""
+    q = urllib.parse.parse_qs(urllib.parse.urlsplit(href).query)
+    if not href.startswith("https://github.com/roc-ops/Portrayal/issues/new?") or q.get("template") != ["device-request.yml"] \
+            or q.get("device") != ["Acme SW-48"] or "acme-sw-48-proposal.zip" not in q.get("notes", [""])[0] \
+            or "clean proposal" not in q.get("notes", [""])[0] or "acme/osfp-xd@1" not in q.get("notes", [""])[0] \
+            or page.get_attribute("#stagedRequest", "target") != "_blank" or len(href) > 6000:
+        bad.append(f"staged: the request link is {href[:300]!r} ({len(href)} characters)")
+    # another machine: a browser with nothing stored, no documents, and the zip
+    other_context = page.context.browser.new_context()
+    try:
+        other = other_context.new_page()
+        other.on("pageerror", lambda e: bad.append(f"staged, reopened: uncaught {e}"))
+        other.goto(f"{base}/add.html", wait_until="load")
+        other.wait_for_selector("body[data-staged-ready]", timeout=READY_MS)
+        # a zip an earlier version of the page wrote is refused in words, and nothing is opened
+        old = io.BytesIO()
+        with zipfile.ZipFile(old, "w") as z:
+            for name, text in zipped.items():
+                z.writestr(name, json.dumps({**record, "format": 2}) if name == "record.json" else text)
+        other.set_input_files("#stagedOpen", {"name": "old.zip", "mimeType": "application/zip", "buffer": old.getvalue()})
+        other.wait_for_selector("#stagedOpenSays[data-opened='false']", timeout=READY_MS)
+        refused = other.text_content("#stagedOpenSays")
+        if "it is format 2, which an earlier version" not in refused or other.get_attribute("#stagedStage", "data-stage") != "sources":
+            bad.append(f"staged: an old zip is answered {refused!r}, or it changed the work")
+        other.set_input_files("#stagedOpen", {"name": "acme-sw-48-proposal.zip", "mimeType": "application/zip", "buffer": zip_bytes})
+        other.wait_for_selector("#stagedOpenSays[data-opened='true']", timeout=READY_MS)
+        other.wait_for_selector("#stagedStage[data-state='done']", timeout=READY_MS)
+        other.wait_for_selector("#stagedSubmit[data-state='clean']", timeout=READY_MS)
+        again = other.evaluate("() => [window.addStaged.session.record(), window.addStaged.session.view().files.map(f => f.text), window.addStaged.session.view().chat.length]")
+        if again[0] != live[0] or again[1] != live[1] or again[2] < 5:
+            bad.append("staged: the reopened work is not the same record, the same files and the same chat")
+        other.check("#stagedIncludeChat")      # the zip it came from held the chat, so the one compared with it does too
+        if "add them again" not in other.text_content("#stagedOpenSays") or other.get_attribute("#stagedSources", "data-count") != "0":
+            bad.append(f"staged: the reopened work does not say its documents are not in a download: {other.text_content('#stagedOpenSays')!r}")
+        # the model is drawn there with no document: the proposal was rebuilt from the record alone
+        other.wait_for_selector(f"#stagedDrawing[data-record='{len(record['actions'])}'] image.staged-model", timeout=4 * READY_MS)
+        with other.expect_download(timeout=READY_MS) as second:
+            other.click("#stagedDownload")
+        with zipfile.ZipFile(second.value.path()) as z:
+            rebuilt = {n: z.read(n).decode() for n in z.namelist()}
+        differ = sorted(n for n in want if rebuilt.get(n) != zipped[n])
+        if differ:
+            bad.append(f"staged: the work reopened from its zip downloads a different {differ}")
+        # the zip with no chat reopens too: the same record and files, and an empty chat that the page explains
+        other.set_input_files("#stagedOpen", {"name": "acme-sw-48-proposal.zip", "mimeType": "application/zip", "buffer": bare_bytes})
+        other.wait_for_function("() => window.addStaged.session.view().chat.length === 0", timeout=READY_MS)
+        other.wait_for_selector("#stagedSubmit[data-state='clean']", timeout=READY_MS)
+        bare_again = other.evaluate("() => [window.addStaged.session.record(), window.addStaged.session.view().files.map(f => f.text)]")
+        if bare_again != live or "did not include the chat" not in other.text_content("#stagedOpenSays"):
+            bad.append(f"staged: a zip with no chat does not reopen to the same work, or the page does not say why the chat is empty: {other.text_content('#stagedOpenSays')!r}")
+    finally:
+        other_context.close()
+
+    # 15. ONLY A LATER STAGE THAT NOW FAILS COMES BACK. The person reopens the
+    # panel and has it made 100 mm wide. The ears and the silkscreen still
+    # pass; the openings and their parts no longer fit on the face, so the
+    # review says those two will come back, and after the approval the cutouts
+    # are the open stage, with what they held.
+    page.click("#stagedStages [data-reopen='panel']")
+    got = hears()
+    if got.get("kept", [])[:4] != ["ears", "cutouts", "silkscreen", "components"] or got.get("kept", [])[-1] != "audit":
+        bad.append(f"staged: reopening the panel reached the agent as {got}")
+    agent("set_panel", {**panel, "width": 100})
+    got = agent("submit_stage_for_review").get("result", {})
+    want = [("ears", True), ("cutouts", False), ("silkscreen", True), ("components", False)]
+    if got.get("review") != "open" or [(x["stage"], x["passed"]) for x in got.get("later", [])][:4] != want:
+        return bad + [f"staged: the reopened panel's submission answers {got}"]
+    page.wait_for_selector("#stagedReview[data-stage='panel']:not([hidden])", timeout=READY_MS)
+    if later()[:4] != [[a, str(b).lower()] for a, b in want] or "back to review" not in page.text_content("#stagedReviewLaterSays"):
+        bad.append(f"staged: the review does not say which stages will come back: {later()} {page.text_content('#stagedReviewLaterSays')!r}")
+    got = approve()
+    back = [r.get("stage") for r in got.get("returned", [])]
+    if (got.get("stage"), got.get("next"), back[:2]) != ("panel", "cutouts", ["cutouts", "components"]) or not got["returned"][0].get("failures"):
+        bad.append(f"staged: the approval that sends the cutouts and the components back reached the agent as {got}")
+    page.wait_for_selector("#stagedStage[data-stage='cutouts'][data-state='open']", timeout=READY_MS)
+    if stages()[:6] != [["sources", "approved"], ["panel", "approved"], ["ears", "approved"], ["cutouts", "open"],
+                        ["silkscreen", "approved"], ["components", "waiting"]]:
+        bad.append(f"staged: after the approval the stage list reads {stages()}")
+    if "approved and protected" not in agent("set_ears", {"ears": "none", "source": "x"}).get("refused", ""):
+        bad.append("staged: the ears stage passed its checks again and was opened all the same")
+    if page.evaluate("() => window.addStaged.session.view().files[0].text.includes('id: p4')") is not True:
+        bad.append("staged: the cutouts that came back to review lost what they held")
+
+    # 16. ANOTHER DEVICE can be started, and only then is the saved work
+    # replaced: the first click says what the second will do.
+    page.click("#stagedNew")
+    if "replaces" not in page.text_content("#stagedNew"):
+        bad.append("staged: 'Start another device' does not say what it replaces before it does it")
+    if page.evaluate("() => window.addStaged.session.view().device?.name") != "sw-48":
+        bad.append("staged: one click on 'Start another device' already dropped the saved device")
+    page.click("#stagedNew")
+    page.wait_for_selector("#stagedStage[data-stage='sources'][data-state='open']", timeout=READY_MS)
+    page.wait_for_selector("#stagedSources[data-count='0']", state="attached", timeout=READY_MS)
+    left = page.evaluate("""() => { const v = window.addStaged.session.view();
+        return [v.device, v.actions.length, v.chat.length, v.underlay, v.sources.facts.length, document.querySelector('#stagedDrawing svg')]; }""")
+    if left != [None, 0, 0, None, 0, None]:
+        bad.append(f"staged: a new device starts with the last one's work: {left}")
+    return bad
+
+
+@extra("add.html, the API key connection: nothing is sent with no key, a key builds the panel through a scripted provider and takes a spoken correction, the token count runs, a provider error reads in plain words, and the key stays in the tab unless remembered")
+def check_add_staged_api(page, base):
+    """Portrayal #1990. The provider is scripted here, by a route on its address:
+    no model is called and no key is needed. Every request the page makes to an
+    address that is not this site or the Pyodide CDN is kept, so the check can
+    say the key went to the provider's one address and nowhere else."""
+    bad = []
+    KEY = "sk-ant-check-not-a-key"
+    PROVIDER = "https://api.anthropic.com/v1/messages"
+    panel = {"width": 440, "height": 43.6, "depth": 300, "ru": 1, "source": "The person said so"}
+    say = lambda t: {"type": "text", "text": t}
+    use = lambda i, name, args: {"type": "tool_use", "id": i, "name": name, "input": args}
+    script = [
+        {"stop_reason": "tool_use", "usage": {"input_tokens": 2000, "output_tokens": 100},
+         "content": [say("I will set the panel."), use("tu_1", "set_panel", panel), use("tu_2", "submit_stage_for_review", {})]},
+        {"usage": {"input_tokens": 100, "cache_read_input_tokens": 2100, "output_tokens": 20}, "content": [say("The panel is ready for your review.")]},
+        {"stop_reason": "tool_use", "usage": {"input_tokens": 50, "output_tokens": 50},
+         "content": [use("tu_3", "set_panel", panel | {"width": 438}), use("tu_4", "submit_stage_for_review", {})]},
+        {"usage": {"input_tokens": 50, "output_tokens": 30}, "content": [say("Now 438 mm wide.")]},
+        {"status": 400, "error": {"type": "invalid_request_error", "message": "prompt is too long"}},
+        {"status": 401, "error": {"type": "authentication_error", "message": "invalid x-api-key"}},
+        {"usage": {"input_tokens": 10, "output_tokens": 5}, "content": [say("Yes, still here.")]},
+    ]
+    sent, elsewhere = [], []
+    cors = {"access-control-allow-origin": "*", "access-control-allow-headers": "*"}
+
+    def provider(route):
+        req = route.request
+        if req.method == "OPTIONS":
+            return route.fulfill(status=204, headers=cors)
+        sent.append({"url": req.url, "headers": req.headers, "body": req.post_data_json})
+        r = script.pop(0) if script else {"status": 500, "error": {"type": "api_error", "message": "the check's script ran out"}}
+        if "status" in r:
+            return route.fulfill(status=r["status"], headers=cors, json={"type": "error", "error": r["error"]})
+        route.fulfill(status=200, headers=cors, json={"id": f"msg_{len(sent)}", "type": "message", "role": "assistant",
+                                                       "model": "claude-opus-5-5", "stop_reason": "end_turn", **r})
+    page.route("https://api.anthropic.com/**", provider)
+    page.on("request", lambda r: None if r.url.startswith((base + "/", "blob:", "data:", "https://cdn.jsdelivr.net/", "https://fonts.g"))
+            else elsewhere.append(f"{r.method} {r.url}"))
+    page.on("pageerror", lambda e: bad.append(f"staged api: uncaught {e}"))
+    page.set_viewport_size({"width": 1400, "height": 900})
+
+    def load():
+        page.wait_for_selector("body[data-staged-ready]", timeout=READY_MS)
+        page.wait_for_selector("body[data-staged-api-ready]", timeout=READY_MS)
+    chat = lambda: page.evaluate("() => [...document.querySelectorAll('#stagedChat .staged-say')].map(n => [n.dataset.from, n.textContent])")
+    stores = lambda: page.evaluate("""() => [Object.values({...sessionStorage}), Object.values({...localStorage})]""")
+    idle = lambda: page.wait_for_selector("#stagedApi[data-connected='true'][data-busy='false']", timeout=READY_MS)
+    def says(text):
+        page.fill("#stagedSay", text)
+        page.click("#stagedSend")
+    # the subscription connection's socket is answered by nobody, and no real one opens
+    page.route_web_socket(re.compile(r"^wss?://"), lambda ws: None)
+    page.on("websocket", lambda ws: bad.append(f"staged api: the check let a real socket open to {ws.url}"))
+
+    page.goto(f"{base}/add.html", wait_until="load")
+    load()
+    page.evaluate("() => { try { localStorage.removeItem('portrayal.add.relay'); } catch {} }")
+    # A work opens on the sources stage with no start form (#1992). With no key
+    # the connection reads nothing from the session, so a stand-in agent takes
+    # the work to the panel stage, which is what the scripted model builds.
+    wrong = staged_to_panel(page)
+    if wrong:
+        return bad + [f"staged api: the panel stage was not reached: {wrong}"]
+    said0 = len(chat())
+    at = page.evaluate("() => window.addStaged.session.record().actions.length")
+
+    # 1. THE PAGE SAYS WHERE THE KEY IS KEPT AND WHERE IT IS SENT, before one is given.
+    where = page.text_content("#stagedApiWhere")
+    for must in ("stays in this tab", "on this device", "only to Anthropic", "api.anthropic.com", "Portrayal never receives it"):
+        if must not in where:
+            bad.append(f"staged api: the page does not say {must!r} about the key: {where!r}")
+    if not page.is_visible("#stagedApiForm") or page.is_checked("#stagedApiRemember") or page.get_attribute("#stagedApiKey", "type") != "password":
+        bad.append("staged api: the key form is not up, or it remembers by default, or it shows the key as it is typed")
+
+    # 2. WITH NO KEY NOTHING IS SENT: what is typed waits.
+    says("It is a 1 RU switch, 440 x 43.6 x 300 mm.")
+    page.wait_for_timeout(300)
+    if sent or "No AI is connected" not in page.text_content("#stagedApiStatus"):
+        bad.append(f"staged api: with no key the page sent {len(sent)} request(s), or does not say no AI is connected")
+
+    # ONE AI AT A TIME, FROM THIS SIDE: while the subscription connection is
+    # switched on, no key is taken and the form says why. (The other side, a
+    # relay that yields to a connected key, is check_add_staged_relay's.)
+    page.check("#stagedRelayOn")
+    page.wait_for_selector("#stagedRelay[data-state='looking']", timeout=READY_MS)
+    page.wait_for_selector("#stagedApiConnect:disabled", timeout=READY_MS)
+    if "Claude on your computer" not in (page.text_content("#stagedApiWhy") or "") or "waiting for Claude on your computer" not in page.text_content("#stagedApiStatus"):
+        bad.append(f"staged api: with the subscription connection on the key form says {page.text_content('#stagedApiWhy')!r} and the status line {page.text_content('#stagedApiStatus')!r}")
+    page.evaluate(f"() => {{ const f = document.getElementById('stagedApiForm'); document.getElementById('stagedApiKey').disabled = false; "
+                  f"document.getElementById('stagedApiKey').value = '{KEY}'; f.requestSubmit(); }}")
+    page.wait_for_timeout(300)
+    if sent or page.get_attribute("#stagedApi", "data-connected") != "false" or stores()[0]:
+        bad.append("staged api: a key was connected or stored while the subscription connection was on")
+    page.uncheck("#stagedRelayOn")
+    page.wait_for_selector("#stagedApiConnect:enabled", timeout=READY_MS)
+    if (page.text_content("#stagedApiWhy") or "") or "No AI is connected." not in page.text_content("#stagedApiStatus"):
+        bad.append("staged api: with the subscription connection off again the key form is still held")
+    page.evaluate("() => { try { localStorage.removeItem('portrayal.add.relay'); } catch {} }")
+
+    # 3. A KEY, AND THE MODEL BUILDS THE PANEL through the page's tools and
+    # answers in the page's chat. The review opens because the page's own
+    # checks passed (real lint, in the page's Python).
+    page.fill("#stagedApiKey", KEY)
+    page.click("#stagedApiConnect")
+    try:
+        page.wait_for_selector("#stagedReview:not([hidden])", timeout=READY_MS)
+        idle()
+    except Exception:
+        return bad + [f"staged api: the scripted model did not reach a stage review: chat {chat()}, {len(sent)} request(s)"]
+    if chat()[said0:] != [["person", "It is a 1 RU switch, 440 x 43.6 x 300 mm."], ["agent", "I will set the panel."], ["agent", "The panel is ready for your review."]]:
+        bad.append(f"staged: the chat reads {chat()}")
+    first = sent[0] if sent else {"url": "", "headers": {}, "body": {}}
+    if first["url"] != PROVIDER or first["headers"].get("x-api-key") != KEY:
+        bad.append(f"staged api: the first request went to {first['url']} with key {first['headers'].get('x-api-key')!r}")
+    tools = [t["name"] for t in first["body"].get("tools", [])]
+    told = "\n".join(b.get("text", "") for b in first["body"].get("messages", [{}])[0].get("content", []))
+    if "set_panel" not in tools or "submit_stage_for_review" not in tools:
+        bad.append(f"staged api: the model was given the tools {tools}")
+    if "The rack face is not the chassis" not in told or "1 RU switch" not in told:
+        bad.append("staged api: the model was not given the stage's instructions from the guide with what the person typed")
+    page.wait_for_selector(f"#stagedDrawing[data-record='{at + 2}']", timeout=READY_MS)
+    if page.evaluate("() => +document.querySelector('#stagedDrawing image.staged-model')?.getAttribute('width')") != 440:
+        bad.append("staged api: the panel the model set is not drawn")
+
+    # 4. THE RUNNING TOKEN COUNT: both requests, cached input included.
+    got = [page.get_attribute("#stagedApiTokens", "data-input"), page.get_attribute("#stagedApiTokens", "data-output")]
+    if got != ["4200", "120"] or "4,200 in, 120 out" not in page.text_content("#stagedApiTokens"):
+        bad.append(f"staged api: the token count reads {got} {page.text_content('#stagedApiTokens')!r}, not 4200 in and 120 out")
+
+    # 5. THE KEY IS IN THIS TAB ONLY, because nobody asked for it to be remembered.
+    if stores() != [[KEY], []]:
+        bad.append("staged api: by default the key is not held in the tab's storage alone")
+    if "kept in this tab only" not in page.text_content("#stagedApiHeld") or KEY in page.content():
+        bad.append("staged api: the page does not say the key is kept in this tab only, or it shows the key")
+
+    # 6. ONE SPOKEN CORRECTION, as a stage review's notes: the model changes
+    # the panel and the review comes back.
+    page.fill("#stagedNotes", "About 2 mm too wide.")
+    page.click("#stagedSendNotes")
+    try:
+        page.wait_for_selector(f"#stagedDrawing[data-record='{at + 5}']", timeout=READY_MS)
+        page.wait_for_selector("#stagedReview:not([hidden])", timeout=READY_MS)
+        idle()
+    except Exception:
+        return bad + [f"staged api: the correction did not come back as a review: chat {chat()}"]
+    if chat()[-1] != ["agent", "Now 438 mm wide."] or page.evaluate("() => +document.querySelector('#stagedDrawing image.staged-model')?.getAttribute('width')") != 438:
+        bad.append(f"staged api: after the correction the chat ends {chat()[-1:]} and the panel is not 438 wide")
+    if "About 2 mm too wide." not in json.dumps(sent[2]["body"]["messages"][-1]):
+        bad.append("staged api: the person's notes did not reach the model")
+    if any(r["body"]["tools"] != first["body"]["tools"] or r["body"]["system"] != first["body"]["system"] for r in sent):
+        bad.append("staged api: the tools or the system prompt changed between requests of one conversation")
+
+    # 7. A PROVIDER ERROR, IN THE CHAT, IN PLAIN WORDS, and not as the AI's.
+    says("And the depth?")
+    page.wait_for_selector("#stagedChat .staged-say[data-from='page']", timeout=READY_MS)
+    last = chat()[-1]
+    if last[0] != "page" or "Anthropic could not take the request" not in last[1] or "prompt is too long" not in last[1] or "invalid_request_error" in last[1]:
+        bad.append(f"staged api: the provider's error reads {last}")
+
+    # 8. A RELOAD OF THE TAB STILL HAS THE KEY; a key the provider refuses is
+    # said so, dropped, and the form comes back.
+    page.evaluate("() => window.addStaged.session.saved()")
+    page.reload(wait_until="load")
+    load()
+    try:
+        idle()
+    except Exception:
+        bad.append("staged api: after a reload of the tab the key was gone")
+    says("Still there?")
+    try:
+        page.wait_for_selector("#stagedApi[data-connected='false']", timeout=READY_MS)
+    except Exception:
+        return bad + ["staged api: a key the provider refused stayed connected"]
+    if "did not accept the key" not in chat()[-1][1] or not page.is_visible("#stagedApiForm") or stores() != [[], []]:
+        bad.append(f"staged api: after a refused key the chat ends {chat()[-1:]}, or the form is not back, or the key is still stored")
+
+    # 9. REMEMBERED ONLY WHEN ASKED, and forgotten when asked. The message the
+    # refused key could not send was kept, and goes with the key that works.
+    page.fill("#stagedApiKey", KEY)
+    page.check("#stagedApiRemember")
+    page.click("#stagedApiConnect")
+    try:
+        page.wait_for_selector("#stagedApiTokens[data-output='5']", timeout=READY_MS)
+        idle()
+    except Exception:
+        bad.append("staged api: the message kept from the refused key was not sent once a key worked")
+    if chat()[-1] != ["agent", "Yes, still here."] or "Still there?" not in json.dumps(sent[-1]["body"]["messages"][-1]):
+        bad.append(f"staged api: the kept message was not answered: {chat()[-1:]}")
+    if stores() != [[], [KEY]] or "remembered on this device" not in page.text_content("#stagedApiHeld"):
+        bad.append("staged api: a key the person asked to remember is not kept on the device, or the page does not say so")
+    page.click("#stagedApiForget")
+    page.wait_for_selector("#stagedApi[data-connected='false']", timeout=READY_MS)
+    if stores() != [[], []] or not page.is_visible("#stagedApiForm"):
+        bad.append("staged api: 'Forget the key' left it stored, or did not bring the form back")
+
+    # 10. THE KEY WENT TO THE PROVIDER'S ONE ADDRESS AND NOWHERE ELSE.
+    if any(u != f"POST {PROVIDER}" for u in elsewhere):
+        bad.append(f"staged api: the page asked somewhere else: {sorted(set(elsewhere))[:4]}")
+    if len(sent) != 7:
+        bad.append(f"staged api: the provider was asked {len(sent)} times, not the script's 7")
     return bad
 
 
 # PROPOSAL TEXT IN THE KIT'S SHELL (Portrayal 0f414da24, a third kit
 # review): the shell's tree rows a legend by its words, and once put them into
-# innerHTML unescaped. /add itself shows faces as images and 3D, not the shell,
-# but the kit's shell reads the same build any page could hand it. So mount
-# the real createShell, in Chromium, over a proposal whose legend is markup,
-# from inside /add, and hold that the words are rowed as words: no script, no
-# load, and the legend readable in the tree.
+# innerHTML unescaped. Add a device shows faces as images and 3D, not the
+# shell, but the kit's shell reads the same build any page could hand it. So
+# mount the real createShell, in Chromium, over a proposal whose text is
+# markup, and hold that the words are rowed as words: no script, no load, and
+# the legend readable in the tree. The host is kit-frame.html, a served page
+# with no Content-Security-Policy of its own, so nothing but the kit stands
+# between the proposal and the page. The proposal is tests/add/fixtures/reply/:
+# a device, a vendor part and its skin, each under a heading that names its box.
+ADD_FIXTURES = HERE / "tests" / "add" / "fixtures"
+_BOX = re.compile(r"^### (device|component|skin) box: (\S+)[^\n]*\n\n```\w*\n(.*?)```", re.M | re.S)
+
+
+def proposal_files(text):
+    """[{box, path, text}] for a fixture that heads each file with its box."""
+    return [{"box": box, "path": path, "text": body} for box, path, body in _BOX.findall(text)]
+
+
 @extra("the kit's shell over a proposal shows markup in its text as words: a legend, the vendor in the picker, a bay's accepts; nothing runs, nothing loads")
-def check_add_shell_text(page, base):
+def check_kit_shell_proposal_text(page, base):
     bad = []
     page.on("pageerror", lambda e: bad.append(f"shell: uncaught {e}"))
     asked = []
     page.on("request", lambda r: asked.append(r.url) if "pwned.invalid" in r.url else None)
-    reply = add_fixture("reply/reply.md")
-    device0 = reply.split("```yaml\n", 1)[1].split("```", 1)[0]
+    files0 = proposal_files((ADD_FIXTURES / "reply" / "reply.md").read_text())
+    if [f["box"] for f in files0] != ["device", "component", "skin"]:
+        return [f"shell: the fixture is not a device, a component and a skin: {[f['box'] for f in files0]}"]
+    device0, con0, skin0 = (f["text"] for f in files0)
 
-    def changed(device, old, new):
-        if device.count(old) != 1:
+    def changed(text, old, new):
+        if text.count(old) != 1:
             bad.append(f"shell: the fixture's {old!r} is not there once")
-        return device.replace(old, new)
+        return text.replace(old, new)
+
+    def with_(device=None, skin=None, more=()):
+        return [{**files0[0], "text": device or device0}, files0[1], {**files0[2], "text": skin or skin0}, *more]
+
+    def fresh():
+        page.goto(f"{base}/kit-frame.html", wait_until="load")
 
     page.set_viewport_size({"width": 1280, "height": 900})
-    page.goto(f"{base}/add.html", wait_until="load")
-    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
+    fresh()
 
-    # Render the proposal through the page's kit, then mount the real
-    # createShell over its proposalDist (devices.json merges the proposal's
-    # entry, so the picker sees its manufacturer). `bay` selects that bay on
-    # its face, which opens its occupant menu.
+    # Render the proposal through the kit, then mount the real createShell over
+    # its proposalDist (devices.json merges the proposal's entry, so the picker
+    # sees its manufacturer). `bay` selects that bay on its face, which opens
+    # its occupant menu.
     # `inject`, when given, is put into every face SVG of the build before the
     # shell reads it: a face that got past render, so the kit's own last wall
     # (svg-inert, in the shell) is what is tested.
-    MOUNT = """async ([text, bay, inject]) => {
+    MOUNT = """async ([files, bay, inject]) => {
         const kit = await import('./site/add/kit.js');
         const {siteDist} = await import('./site/dist.js');
         const {createShell} = await import('./vendor/shell.js');
-        const files = [{box: 'device', path: 'example/overlay-switch/device.yaml', text},
-          ...[...document.querySelectorAll('#addFiles .add-file-box')].map(b =>
-            ({box: b.dataset.box, path: b.dataset.path, text: b.querySelector('textarea').value}))];
         let r;
         try { r = await kit.renderProposal(files); } catch (e) { return {error: String(e?.message ?? e)}; }
         if (inject) for (const k of Object.keys(r.dist)) if (k.endsWith('.svg')) r.dist[k] = r.dist[k].replace('</svg>', inject + '</svg>');
@@ -4338,11 +5232,15 @@ def check_add_shell_text(page, base):
                 imgs: host.querySelectorAll('img').length};
     }"""
 
+    # 0. The fixture as it is draws: a refusal below is of the change, not of the fixture.
+    got = page.evaluate(MOUNT, [with_(), None, None])
+    if got.get("error"):
+        return bad + [f"shell: the fixture itself did not render: {got['error']}"]
+
     # 1. A legend is its words.
     legend = "<img src=x onerror=window.__p=1>"
-    page.fill("#deviceBox", reply)
-    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
-    got = page.evaluate(MOUNT, [changed(device0, "text: OVL-SW,", f"text: '{legend}',"), None, None])
+    fresh()
+    got = page.evaluate(MOUNT, [with_(changed(device0, "text: OVL-SW,", f"text: '{legend}',")), None, None])
     if got.get("error"):
         bad.append(f"shell: the legend proposal did not render: {got['error']}")
     else:
@@ -4361,11 +5259,8 @@ def check_add_shell_text(page, base):
     # A fresh page: the shell keeps the merged device list it read first, so a
     # second proposal in the same page would still show the first one's vendor.
     ran1 = page.evaluate("[window.__p].map(v => v ?? null)")
-    page.goto(f"{base}/add.html", wait_until="load")
-    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
-    page.fill("#deviceBox", reply)
-    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
-    got = page.evaluate(MOUNT, [dev, "fan-1", None])
+    fresh()
+    got = page.evaluate(MOUNT, [with_(dev), "fan-1", None])
     if got.get("error"):
         bad.append(f"shell: the vendor/accepts proposal did not render: {got['error']}")
     else:
@@ -4381,7 +5276,7 @@ def check_add_shell_text(page, base):
     #    whole page. Render refuses it; the page draws nothing and stays shown.
     hostile = "{id: sys, ref: common/led-dot@1, at: [424.0, 20.0], for: chassis, attrs: {role: system}, group: status, rel-pos: 1,\n           states: [{name: 'a,body{display:none}b', color: '#f00'}]}"
     dev3 = changed(device0, "{id: sys, ref: common/led-dot@1, at: [424.0, 20.0], for: chassis, attrs: {role: system}, group: status, rel-pos: 1}", hostile)
-    got3 = page.evaluate(MOUNT, [dev3, None, None])
+    got3 = page.evaluate(MOUNT, [with_(dev3), None, None])
     if not got3.get("error"):
         bad.append("shell: render drew a placement whose state name is CSS; it must refuse it")
     # The shell styles the page it lands in (its body is a flex box), so here
@@ -4389,80 +5284,53 @@ def check_add_shell_text(page, base):
     shown = page.evaluate("getComputedStyle(document.body).display")
     if shown == "none":
         bad.append("shell: a state name restyled the page through the shell: body display is 'none'")
-    # And through /add itself (faces as images, the 3D view), on a fresh page
-    # with no shell, pasted by script so a page this hides still reports.
     ran1 += page.evaluate("[window.pwnVendor, window.pwnBay].map(v => v ?? null)")
-    page.goto(f"{base}/add.html", wait_until="load")
-    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
-    page.evaluate('''text => { const box = document.getElementById('deviceBox'); box.value = text;
-        box.dispatchEvent(new Event('input', {bubbles: true})); }''', reply.replace(device0, dev3, 1))
-    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
-    page.wait_for_timeout(1500)
-    shown = page.evaluate("getComputedStyle(document.body).display")
-    if shown != "block":
-        bad.append(f"shell: a state name restyled /add: body display is {shown!r}")
 
     # 4. A face's <style> may not reach the page's own HTML (Portrayal
     #    cfed19a31): '[data-mode]{opacity:0}' would hide Explorer's 2D/3D
-    #    mode buttons. The skin allowlist strips it from a pasted skin; and
+    #    mode buttons. The skin allowlist strips it from a proposal's skin; and
     #    put straight into the build's faces, svg-inert in the shell empties
-    #    it. Either way a [data-mode] button on the page stays visible.
-    page.goto(f"{base}/add.html", wait_until="load")
-    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
-    skin0 = reply.split("```svg\n", 1)[1].split("```", 1)[0]
-    styled = reply.replace(skin0, skin0.replace("</svg>", "  <style>[data-mode]{opacity:0}</style>\n</svg>", 1), 1)
-    page.fill("#deviceBox", styled)
-    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
+    #    it. Either way a [data-mode] button on the page stays visible. The
+    #    two probes by id stand for a page's own elements that a hostile rule
+    #    names.
+    fresh()
+    styled = skin0.replace("</svg>", "  <style>[data-mode]{opacity:0}</style>\n</svg>", 1)
     page.evaluate("() => { const b = Object.assign(document.createElement('button'), {id: 'modeProbe', textContent: '3D'});"
-                  " b.dataset.mode = '3d'; document.body.append(b); }")
+                  " b.dataset.mode = '3d'; document.body.append(b);"
+                  " for (const id of ['boxProbe', 'statusProbe']) document.body.append(Object.assign(document.createElement('p'), {id, textContent: id})); }")
     # Also a :not() whose attribute value hides a ')' (Portrayal 3975b08c3):
     # read naively it closed early and passed, and it hid every element.
-    got4 = page.evaluate(MOUNT, [device0, None,
+    got4 = page.evaluate(MOUNT, [with_(skin=styled), None,
                                  "<style>[data-mode]{opacity:0}</style>"
                                  "<style>:not([data-q=\")\"].state-a){opacity:0}</style>"
                                  # An element inside a <style> (Portrayal ab918f1b2): the
-                                 # browser drops the child and reads '#deviceBox{opacity:0}'.
-                                 "<style>#deviceBox<g>.state-a</g>{opacity:0}</style>"
+                                 # browser drops the child and reads '#boxProbe{opacity:0}'.
+                                 "<style>#boxProbe<g>.state-a</g>{opacity:0}</style>"
                                  # A '/*' inside url() and a stray '*/' (Portrayal e7a70117e):
-                                 # read naively they comment out '#addStatus{opacity:0}'.
-                                 "<style>.state-a{fill:url(#a/*)} #addStatus{opacity:0} .state-b{fill:url(#*/b)}</style>"])
+                                 # read naively they comment out '#statusProbe{opacity:0}'.
+                                 "<style>.state-a{fill:url(#a/*)} #statusProbe{opacity:0} .state-b{fill:url(#*/b)}</style>"])
     if got4.get("error"):
         bad.append(f"shell: the styled-skin proposal did not render: {got4['error']}")
     page.wait_for_timeout(500)
-    opacity = page.evaluate("getComputedStyle(document.getElementById('modeProbe')).opacity")
-    if opacity != "1":
-        bad.append(f"shell: a face's <style> reached the page's own [data-mode] button (opacity {opacity})")
-    opacity = page.evaluate("getComputedStyle(document.body).opacity")
-    if opacity != "1":
-        bad.append(f"shell: a face's <style> reached the page's body (opacity {opacity})")
-    opacity = page.evaluate("getComputedStyle(document.getElementById('deviceBox')).opacity")
-    if opacity != "1":
-        bad.append(f"shell: a face's <style> with an element inside reached #deviceBox (opacity {opacity})")
-    opacity = page.evaluate("getComputedStyle(document.getElementById('addStatus')).opacity")
-    if opacity != "1":
-        bad.append(f"shell: a face's <style> hiding a rule behind url(#a/*) reached #addStatus (opacity {opacity})")
+    for what, probe in (("the page's own [data-mode] button", "document.getElementById('modeProbe')"),
+                        ("the page's body", "document.body"),
+                        ("#boxProbe, with an element inside the <style>", "document.getElementById('boxProbe')"),
+                        ("#statusProbe, with a rule hidden behind url(#a/*)", "document.getElementById('statusProbe')")):
+        opacity = page.evaluate(f"getComputedStyle({probe}).opacity")
+        if opacity != "1":
+            bad.append(f"shell: a face's <style> reached {what} (opacity {opacity})")
 
     # 5. An UNPLACED component's state names are plain names too (Portrayal
     #    cfed19a31): a second vendor part, example/psu-x, that no device
     #    places, whose state name hides the page between two CSS-string
     #    "comments". Render must refuse it; the page stays shown.
-    con0 = reply.split("### component box: example/psu-650w/v1/contract.yaml\n\n```yaml\n", 1)[1].split("```", 1)[0]
     evil_state = "{name: 'a{fill:\"/*\"}body{display:none}.state-b{fill:\"*/\"}.state-c', color: '#22c55e'}"
-    con_x = con0.replace("name: psu-650w", "name: psu-x", 1)
-    if con_x.count("{name: ok, color: '#22c55e'}") != 1:
-        bad.append("shell: the fixture contract's 'ok' state is not there once")
-    con_x = con_x.replace("{name: ok, color: '#22c55e'}", evil_state, 1)
-    extra = (f"\n### component box: example/psu-x/v1/contract.yaml\n\n```yaml\n{con_x}```\n"
-             f"\n### skin box: example/psu-x/v1/skins/default.svg\n\n```svg\n{skin0}```\n")
-    page.goto(f"{base}/add.html", wait_until="load")
-    page.wait_for_selector("body[data-add-ready]", timeout=READY_MS)
-    page.evaluate("text => { const box = document.getElementById('deviceBox'); box.value = text;"
-                  " box.dispatchEvent(new Event('input', {bubbles: true})); }", reply + extra)
-    page.wait_for_selector("#addResults[data-checked]", state="attached", timeout=READY_MS)
-    filed = page.evaluate("[...document.querySelectorAll('#addFiles .add-file-box')].map(b => b.dataset.path).join(' ')")
-    if "example/psu-x/v1/contract.yaml" not in filed:
-        bad.append(f"shell: the unplaced component's box was not filled from the reply: {filed!r}")
-    got5 = page.evaluate(MOUNT, [device0, None, None])
+    con_x = changed(con0, "name: psu-650w", "name: psu-x")
+    con_x = changed(con_x, "{name: ok, color: '#22c55e'}", evil_state)
+    more = [{"box": "component", "path": "example/psu-x/v1/contract.yaml", "text": con_x},
+            {"box": "skin", "path": "example/psu-x/v1/skins/default.svg", "text": skin0}]
+    fresh()
+    got5 = page.evaluate(MOUNT, [with_(more=more), None, None])
     if not got5.get("error"):
         bad.append("shell: render drew a proposal whose unplaced component has a state name that is CSS; it must refuse it")
     page.wait_for_timeout(1000)

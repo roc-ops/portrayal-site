@@ -1,0 +1,135 @@
+/* Add a device (add.html): a device built in stages (Portrayal #1989, #1998). */
+.staged-notice { margin: 0 0 0.75rem; padding: 0.5rem 0.75rem; border-left: 2px solid var(--pt-warn); background: var(--pt-surface-2); font-size: 0.85rem; }
+.staged-start { padding: 1.25rem; display: grid; gap: 0.6rem; max-width: 28rem; }
+.staged-start[hidden], .staged-shell[hidden], .staged-review[hidden], .staged-notice[hidden] { display: none; }
+.staged-start label { display: grid; gap: 0.2rem; font-size: 0.8rem; color: var(--pt-ink-muted); }
+.staged-shell { padding: 1rem; display: grid; grid-template-columns: minmax(0, 1.7fr) minmax(18rem, 1fr); gap: 1.25rem; align-items: start; }
+.staged-shell h2, .staged-start h2 { margin: 0 0 0.35rem; font-family: var(--pt-font-display); font-size: 0.95rem; color: var(--pt-ink); }
+.staged-left, .staged-right { display: grid; gap: 0.75rem; min-width: 0; }
+.staged-head p { margin: 0; font-size: 0.85rem; color: var(--pt-ink-muted); }
+.staged-head[data-state="review"] h2::after { content: " · waiting for your review"; color: var(--pt-brass); font-weight: 500; }
+.staged-link { font: inherit; font-size: 0.78rem; color: var(--pt-ink-muted); background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; justify-self: start; }
+.staged-hint { margin: 0; font-size: 0.78rem; color: var(--pt-ink-muted); white-space: pre-line; }
+.staged-shell input, .staged-shell textarea, .staged-start input {
+  font: inherit; font-size: 0.85rem; color: var(--pt-ink); background: var(--pt-surface-2);
+  border: 1px solid var(--pt-line); border-radius: var(--pt-radius-sm); padding: 0.35rem 0.5rem;
+}
+.staged-shell textarea { width: 100%; box-sizing: border-box; resize: vertical; }
+.staged-button {
+  font: inherit; font-size: 0.85rem; font-weight: 600; cursor: pointer; color: var(--pt-ink); justify-self: start;
+  background: var(--pt-surface-2); border: 1px solid var(--pt-brass); border-radius: var(--pt-radius-sm); padding: 0.4rem 0.8rem;
+}
+.staged-button:disabled { cursor: default; border-color: var(--pt-line); color: var(--pt-ink-faint); }
+.staged-button[aria-pressed="true"] { background: var(--pt-brass-wash); }
+.staged-controls { display: flex; gap: 0.5rem 1rem; align-items: center; flex-wrap: wrap; font-size: 0.8rem; color: var(--pt-ink-muted); }
+.staged-controls label { display: flex; gap: 0.35rem; align-items: center; }
+#stagedSourcePage { width: 4.5rem; }
+
+/* The drawing is on white whatever the theme: a datasheet figure is. */
+.staged-drawing { background: #fff; border: 1px solid var(--pt-line); border-radius: var(--pt-radius); min-height: 8rem; padding: 0.5rem; }
+.staged-drawing svg { display: block; width: 100%; height: auto; }
+.staged-drawing .underlay-grid line { stroke: #0a84ff; stroke-opacity: 0.3; stroke-width: 1px; vector-effect: non-scaling-stroke; }
+.staged-drawing .underlay-grid line.major { stroke-opacity: 0.7; }
+.staged-drawing .underlay-grid text { font-size: 2.6px; fill: #0a5fd0; }
+.staged-drawing .staged-highlight rect { fill: rgba(255, 45, 85, 0.12); stroke: #ff2d55; stroke-width: 2px; vector-effect: non-scaling-stroke; stroke-dasharray: 6 4; }
+
+.staged-review { display: grid; gap: 0.5rem; padding: 0.75rem; border: 1px solid var(--pt-brass); border-radius: var(--pt-radius); background: var(--pt-brass-wash); }
+.staged-review p, .staged-review ul { margin: 0; font-size: 0.85rem; }
+.staged-review ul { padding-left: 1.1rem; }
+.staged-review label { font-size: 0.8rem; color: var(--pt-ink-muted); }
+.staged-failures li { color: var(--pt-warn); }
+.staged-actions { list-style: none; margin: 0; padding: 0; display: grid; gap: 0.25rem; }
+.staged-actions button {
+  width: 100%; text-align: left; font: inherit; font-size: 0.82rem; cursor: pointer; color: var(--pt-ink);
+  background: var(--pt-surface-2); border: 0; border-left: 2px solid var(--pt-line); padding: 0.35rem 0.55rem;
+}
+.staged-actions button[data-ok="false"] { border-left-color: var(--pt-warn); }
+.staged-actions button[aria-current="true"] { border-left-color: #ff2d55; background: var(--pt-brass-wash); }
+.staged-chat { display: grid; gap: 0.35rem; max-height: 18rem; overflow: auto; }
+.staged-say { margin: 0; padding: 0.35rem 0.55rem; font-size: 0.85rem; background: var(--pt-surface-2); border-left: 2px solid var(--pt-line); white-space: pre-wrap; overflow-wrap: anywhere; }
+.staged-say[data-from="person"] { border-left-color: var(--pt-brass); }
+.staged-say[data-from="review"] { border-left-color: var(--pt-good); font-style: italic; }
+.staged-say::before { content: attr(data-who) " "; font-size: 0.7rem; text-transform: uppercase; letter-spacing: 0.08em; color: var(--pt-ink-muted); }
+.staged-chat-form { display: grid; gap: 0.4rem; margin-top: 0.4rem; }
+@media (max-width: 900px) { .staged-shell { grid-template-columns: minmax(0, 1fr); } }
+.visually-hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* the sources and facts stage (Portrayal #1992) */
+.staged-device { margin: 0; font-size: 0.85rem; color: var(--pt-ink); }
+.staged-sources, .staged-facts { display: grid; gap: 0.4rem; }
+.staged-sources label { display: grid; gap: 0.2rem; font-size: 0.8rem; color: var(--pt-ink-muted); }
+.staged-source-list, .staged-gaps { margin: 0; padding-left: 1.1rem; font-size: 0.8rem; }
+.staged-source-list:empty, .staged-gaps:empty { display: none; }
+.staged-notice p { margin: 0 0 0.5rem; }
+.staged-notice p:last-child { margin-bottom: 0; }
+.staged-facts table { border-collapse: collapse; width: 100%; font-size: 0.8rem; }
+.staged-facts th, .staged-facts td { text-align: left; vertical-align: top; padding: 0.2rem 0.75rem 0.2rem 0; border-bottom: 1px solid var(--pt-line, currentColor); }
+.staged-facts thead th { font-weight: 600; color: var(--pt-ink-muted); }
+.staged-facts tbody:empty::after { content: "Nothing has been read yet."; color: var(--pt-ink-muted); }
+.staged-facts h3 { margin: 0.4rem 0 0; font-size: 0.8rem; }
+.staged-facts h3[hidden] { display: none; }
+.staged-gaps li { color: var(--pt-warn); }
+
+/* The stages in order, and the way back into an approved one (Portrayal #1994). */
+.staged-stages { list-style: none; margin: 0 0 0.5rem; padding: 0; display: grid; gap: 0.2rem; font-size: 0.82rem; }
+.staged-stages li { display: flex; gap: 0.6rem; align-items: baseline; padding: 0.15rem 0.5rem; border-left: 2px solid var(--pt-line); }
+.staged-stages li[data-state="open"], .staged-stages li[data-state="review"] { border-left-color: var(--pt-accent); font-weight: 600; }
+.staged-stage-state { color: var(--pt-ink-muted); font-weight: 400; }
+/* the parts built in a side run: each with its own stages under it */
+.staged-runs h3 { margin: 0.6rem 0 0.2rem; font-size: 0.85rem; }
+.staged-runs > .staged-stages > li { flex-wrap: wrap; }
+.staged-stages li[data-state="paused"] { border-left-color: var(--pt-accent); }
+.staged-run-stages { list-style: none; margin: 0.2rem 0 0; padding: 0 0 0 0.6rem; display: grid; gap: 0.15rem; flex-basis: 100%; }
+/* a part's picture in its review: an image, large enough to read a small part */
+.staged-part-picture { display: block; width: 100%; max-width: 32rem; max-height: 22rem; object-fit: contain; margin: 0.3rem 0;
+  border: 1px solid var(--pt-line); background: #fff; }
+.staged-told[hidden], #stagedReviewLaterSays[hidden] { display: none; }
+.staged-told p { margin: 0 0 0.5rem; font-size: 0.85rem; }
+.staged-later { margin: 0 0 0.75rem; padding-left: 1.1rem; font-size: 0.82rem; white-space: pre-line; }
+.staged-later li[data-passed="false"] { color: var(--pt-warn); }
+
+/* Pointing at a part, the shared-candidate notice and the review's tables (Portrayal #1995). */
+.staged-drawing .staged-part { fill: transparent; stroke: none; cursor: pointer; pointer-events: all; }
+.staged-drawing .staged-part:hover, .staged-drawing .staged-part:focus-visible { fill: rgba(10, 132, 255, 0.12); stroke: #0a84ff; stroke-width: 1.5px; vector-effect: non-scaling-stroke; outline: none; }
+.staged-drawing .staged-part[aria-pressed="true"] { fill: rgba(255, 149, 0, 0.22); stroke: #ff9500; stroke-width: 2px; vector-effect: non-scaling-stroke; }
+.staged-pointed { list-style: none; margin: 0.4rem 0 0; padding: 0; display: grid; gap: 0.2rem; font-size: 0.8rem; }
+.staged-pointed:empty { display: none; }
+.staged-pointed li { display: flex; gap: 0.6rem; align-items: baseline; padding: 0.2rem 0.5rem; border-left: 2px solid #ff9500; background: var(--pt-surface-2); }
+.staged-said-at { display: block; font-size: 0.78rem; color: var(--pt-ink-muted); }
+#stagedPointHint[hidden] { display: none; }
+#stagedReviewShows { list-style: none; padding: 0; display: grid; gap: 0.6rem; }
+#stagedReviewShows li > p { margin: 0 0 0.25rem; }
+.staged-shown { border-collapse: collapse; width: 100%; font-size: 0.8rem; }
+.staged-shown th, .staged-shown td { text-align: left; vertical-align: top; padding: 0.15rem 0.6rem 0.15rem 0; border-bottom: 1px solid var(--pt-line); overflow-wrap: anywhere; }
+.staged-shown th { font-weight: 600; white-space: nowrap; }
+.staged-shown-gaps th, .staged-shown-gaps td { color: var(--pt-warn); }
+
+/* The rear face, and the audit (Portrayal #1996). */
+.staged-faces { display: inline-flex; gap: 0.25rem; }
+.staged-faces .staged-button { padding: 0.25rem 0.6rem; font-size: 0.8rem; }
+.staged-audit { display: grid; gap: 0.6rem; }
+.staged-audit[hidden] { display: none; }
+.staged-pairs { display: grid; gap: 0.9rem; }
+.staged-pair { display: grid; gap: 0.3rem; margin: 0; }
+.staged-pair h3 { margin: 0; font-size: 0.85rem; color: var(--pt-ink); }
+.staged-pair figure { margin: 0; display: grid; gap: 0.15rem; }
+.staged-pair figcaption { font-size: 0.75rem; color: var(--pt-ink-muted); }
+/* on white whatever the theme, as the drawing is; the two pictures take the same width, so the same scale */
+.staged-pair img, .staged-pair svg { display: block; width: 100%; height: auto; background: #fff; border: 1px solid var(--pt-line); border-radius: var(--pt-radius-sm); }
+.staged-3d { margin: 0; display: grid; gap: 0.4rem; min-width: 0; }
+.staged-3d figcaption { display: flex; gap: 0.75rem; align-items: center; flex-wrap: wrap; }
+.staged-band { font-size: 0.75rem; font-weight: 700; letter-spacing: 0.04em; color: #fff; background: #b91c1c; padding: 0.1rem 0.45rem; border-radius: 2px; }
+.staged-3d-stage { position: relative; min-width: 0; height: 22rem; border: 1px solid var(--pt-line-soft); border-radius: var(--pt-radius-sm); overflow: hidden; background: var(--pt-surface-2); }
+.staged-3d-stage[hidden] { display: none; }
+@media (max-width: 640px) { .staged-3d-stage { height: 16rem; } }
+
+/* Download and submit (Portrayal #1998). */
+.staged-submit { margin-top: 1.5rem; }
+.staged-submit > p, .staged-submit > label { font-size: 0.9rem; }
+.staged-submit .staged-hint { max-width: none; }
+.staged-include { display: block; margin: .4rem 0; }
+.staged-submit-actions { display: flex; flex-wrap: wrap; gap: .6rem; align-items: center; margin: .6rem 0; }
+.staged-submit-actions a.staged-button { text-decoration: none; display: inline-block; }
+.staged-submit-actions a[aria-disabled="true"] { opacity: .5; pointer-events: none; }
+.staged-owed { margin: .4rem 0; padding-left: 1.1rem; }
+.staged-owed:empty { display: none; }
